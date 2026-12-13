@@ -1,0 +1,578 @@
+{
+  "actors": [
+    {
+      "tag": "ms_pip",
+      "appearance": 73,
+      "x": 4.7,
+      "y": 39.1,
+      "z": 21.4,
+      "dx": -0.8,
+      "dy": -0.6
+    },
+    {
+      "tag": "ms_nut",
+      "appearance": 73,
+      "x": 5.82,
+      "y": 73.65,
+      "z": 21.4,
+      "dx": -0.95,
+      "dy": -0.31
+    },
+    {
+      "tag": "ms_squeak",
+      "appearance": 572,
+      "x": -3.6,
+      "y": 68.9,
+      "z": 21.4,
+      "dx": 0.71,
+      "dy": 0.71
+    },
+    {
+      "tag": "ms_cookie",
+      "appearance": 69,
+      "x": 1.55,
+      "y": 75.85,
+      "z": 21.4,
+      "spawn": false
+    },
+    {
+      "tag": "ms_clean",
+      "appearance": 572,
+      "x": -2.8,
+      "y": 73.6,
+      "z": 21.4,
+      "dx": 0.0,
+      "dy": -1.0,
+      "script": "ms_winter",
+      "spawn": false
+    },
+    {
+      "tag": "ms_fast",
+      "appearance": 572,
+      "x": 1,
+      "y": 69,
+      "z": 21.4,
+      "dx": 0.0,
+      "dy": -1.0,
+      "script": "ms_winter",
+      "spawn": false
+    },
+    {
+      "tag": "ms_slow",
+      "appearance": 572,
+      "x": 2,
+      "y": 69,
+      "z": 21.4,
+      "dx": 0.0,
+      "dy": -1.0,
+      "script": "ms_winter",
+      "spawn": false
+    },
+    {
+      "tag": "ms_frost",
+      "appearance": 572,
+      "x": 3,
+      "y": 69,
+      "z": 21.4,
+      "dx": 0.0,
+      "dy": -1.0,
+      "script": "ms_winter",
+      "spawn": false
+    }
+  ],
+  "lines": {
+    "ms_pip": [
+      "Pip • Gift gnome",
+      "Пип — подарочный гном"
+    ],
+    "ms_nut": [
+      "Nut • Gift gnome",
+      "Гайка — подарочный гном"
+    ],
+    "ms_squeak": [
+      "Squeak, express delivery",
+      "Писк, экспресс-доставка"
+    ],
+    "ms_cookie": [
+      "Biscuit, acting supervisor",
+      "Пряник, и. о. начальника"
+    ],
+    "ms_pack": [
+      "A suspiciously lively parcel",
+      "Подозрительно живой свёрток"
+    ],
+    "ms_cup_a": [
+      "Low note • bass cup",
+      "Низкая нота — бас"
+    ],
+    "ms_cup_b": [
+      "High note • chime cup",
+      "Высокая нота — звон"
+    ],
+    "gn_title": [
+      "Do not wrap after feeding",
+      "После кормления не упаковывать"
+    ],
+    "gn_cold": [
+      "Pip: I signed up as a gift gnome, not a frozen Jawa!",
+      "Пип: Я нанимался в гномы, а не в замороженные джавы!"
+    ],
+    "gn_begin": [
+      "Pip: My present ran away! Find Squeak by the west beacon.",
+      "Пип: Подарок сбежал! Найдите Писка у западного маяка."
+    ],
+    "gn_find": [
+      "Optional. Pip's gift got loose. Look for a mouse droid by the west beacon in the hall.",
+      "По желанию. У Пипа сбежал подарок. В зале у западного маяка найдите мышиного дроида."
+    ],
+    "gn_mouse": [
+      "Squeak: BEEP! [A receipt prints out.] Delivered to luggage. Signed by… teeth.",
+      "Писк: ПИП! [Выползает чек.] Доставлено к багажу. Подпись получателя… зубами."
+    ],
+    "gn_trace": [
+      "Follow Squeak to the luggage by the tree. Open the moving parcel. Mind your fingers.",
+      "Идите за Писком к багажу у дерева. Откройте живой свёрток. Берегите пальцы."
+    ],
+    "gn_repeat": [
+      "[The receipt has a second row of teeth marks.] Check the parcel by the tree.",
+      "[На чеке второй ряд следов зубов.] Проверьте свёрток у дерева."
+    ],
+    "gn_locked": [
+      "Find the repair droid by the relay first.",
+      "Сначала найдите ремонтника у антенны."
+    ],
+    "gn_free": [
+      "Nut: You unwrapped Biscuit! He swallowed the bell. Now he only comes to the table for music.",
+      "Гайка: Вы распаковали Пряника! Он съел колокольчик. Теперь идёт к столу только под музыку."
+    ],
+    "gn_duet": [
+      "Ask Nut by the tea table for the tune. Tap the two cups in order. You can share the notes with a friend.",
+      "Узнайте мелодию у Гайки за чайным столом. Коснитесь кружек по порядку. Можете сыграть вдвоём."
+    ],
+    "gn_nut": [
+      "Nut: I'm on gift duty. One of our presents is breathing. Ask the mouse droid by the west beacon.",
+      "Гайка: Я отвечаю за подарки. Один из них дышит. Спросите дроида у западного маяка."
+    ],
+    "gn_hint": [
+      "Nut: Low, high, high, low. One cup each? I tried both and got tea in my hood.",
+      "Гайка: Бас, звон, звон, бас. Берите по кружке. Я взял обе. Теперь в капюшоне чай."
+    ],
+    "gn_pet": [
+      "[Biscuit hiccups in two different keys. Nut knows the tune.]",
+      "[Пряник икает в двух тональностях. Гайка знает мелодию.]"
+    ],
+    "gn_low": [
+      "Low…  (1/4)  [One eye opens.]",
+      "Бас…  (1/4)  [Открылся один глаз.]"
+    ],
+    "gn_high": [
+      "Low, high…  (2/4)  [Both eyes open.]",
+      "Бас, звон…  (2/4)  [Открылись оба глаза.]"
+    ],
+    "gn_three": [
+      "Low, high, high…  (3/4)  [Biscuit crouches.]",
+      "Бас, звон, звон…  (3/4)  [Пряник готовится к прыжку.]"
+    ],
+    "gn_wrong": [
+      "Nut: That's the evacuation alarm. From the top! Low, high, high, low.",
+      "Гайка: Это сигнал эвакуации. Сначала! Бас, звон, звон, бас."
+    ],
+    "gn_song": [
+      "Nut: Perfect! Now pick his job. Low cup for head of security, high cup for head chef.",
+      "Гайка: Попали! Выберите ему работу. Бас — начальник охраны. Звон — шеф-повар."
+    ],
+    "gn_vote": [
+      "Biscuit wants a job. Tap the low cup to hire a guard or the high cup to hire a chef. The first choice is final.",
+      "Прянику нужна работа. Бас — взять в охрану, звон — назначить поваром. Решает первый выбор."
+    ],
+    "gn_guard": [
+      "Nut: First arrest! A loaf of bread. It was carrying a concealed raisin.",
+      "Гайка: Первое задержание! Батон. Подозрение в скрытом ношении изюма."
+    ],
+    "gn_chef": [
+      "Nut: His first special is empty plates. Apparently he tastes every portion.",
+      "Гайка: Блюдо дня — пустая тарелка. Он лично пробует каждую порцию."
+    ],
+    "gn_boss": [
+      "[Biscuit stamps your receipt with a paw. The gnomes have left you a gift by the tree.]",
+      "[Пряник ставит печать лапкой. Гномы оставили вам подарок у дерева.]"
+    ],
+    "gn_endguard": [
+      "Biscuit guards the luggage. The gnomes left a thank-you parcel beside the tree.",
+      "Пряник охраняет багаж. Гномы оставили у дерева подарок в знак благодарности."
+    ],
+    "gn_endchef": [
+      "Biscuit runs the kitchen. The gnomes left a thank-you parcel beside the tree.",
+      "Пряник заведует кухней. Гномы оставили у дерева подарок в знак благодарности."
+    ],
+    "ms_bonus": [
+      "A thank-you from the gnomes",
+      "Подарок от гномов"
+    ],
+    "gn_thanks": [
+      "[Two warm socks. Both left.] Pip: It's a co-op set. One each!",
+      "[Два тёплых носка. Оба левые.] Пип: Кооперативный набор. Каждому по одному!"
+    ],
+    "gn_again": [
+      "[An IOU for two right socks. Delivery due next winter.]",
+      "[Расписка на два правых носка. Доставка следующей зимой.]"
+    ],
+    "gn_hint_pip": [
+      "Pip: Low, high, high, low. Play it on the cups in the hall. Nut can't whistle.",
+      "Пип: Бас, звон, звон, бас. Сыграйте на кружках в зале. Гайка свистеть не умеет."
+    ],
+    "ms_spares": [
+      "Secret Santa • mislabelled parcels",
+      "Тайный Санта — перепутанные посылки"
+    ],
+    "gn_santa": [
+      "Secret Santa: labels in the wash",
+      "Тайный Санта: бирки в стирке"
+    ],
+    "gn_snow": [
+      "Three wet labels. First gift: heated gloves. Record a survivor's greeting, then talk again to offer a gift.",
+      "Бирки размокли. Первый подарок — варежки с подогревом. Запишите поздравление и заговорите ещё раз."
+    ],
+    "gn_snowj": [
+      "The two of you share a sack. Find the owner of the heated gloves. Talk again after recording a greeting. A wrong guess costs nothing.",
+      "Мешок общий. Кому понадобятся варежки с подогревом? После записи заговорите ещё раз. За ошибки штрафа нет."
+    ],
+    "gn_gloves": [
+      "Technician: Warm hands! Where's the warranty? I want to void it. Next up: a compass.",
+      "Техник: Тепло! Где гарантия? Хочу её нарушить. Следующий подарок — компас."
+    ],
+    "gn_compass": [
+      "Pilot: A compass! Finally, a co-pilot who knows when to keep quiet. Last box: a day off.",
+      "Пилот: Компас! Наконец-то молчаливый второй пилот. В последней коробке — выходной."
+    ],
+    "gn_holiday": [
+      "Courier: A whole day off? Who's going to deliver it? …Oh. Right. I'm sitting down.",
+      "Курьер: Целый выходной? А кто его доставит?.. А. Понял. Сажусь."
+    ],
+    "gn_wrongpilot": [
+      "Pilot: Mittens? Last time I wore those I landed with the wipers on and the gear up.",
+      "Пилот: В варежках? В прошлый раз вместо шасси я выпустил дворники."
+    ],
+    "gn_wrongpost": [
+      "Courier: If I put those on, how will I sign for them? Ask whoever fixed the heaters.",
+      "Курьер: А как я в них распишусь за получение? Спросите ту, что чинила обогрев."
+    ],
+    "gn_lostpost": [
+      "Courier: A compass? My route just says 'second door past the funny smell'. Try the cockpit.",
+      "Курьер: Компас? У меня в маршруте «вторая дверь после странного запаха». Спросите в кабине."
+    ],
+    "gn_taken": [
+      "I've got mine. Check the Secret Santa entry in your journal.",
+      "У меня уже есть подарок. Загляните в журнал «Тайного Санты»."
+    ],
+    "gn_compassj": [
+      "The gloves fit. Who had to navigate by two tiny lights? Take the compass to them.",
+      "Варежки подошли. Кто нашёл путь по двум крошечным огонькам? Отдайте ему компас."
+    ],
+    "gn_holidayj": [
+      "The last parcel is a paid day off. Find the one person who still has deliveries to make.",
+      "Последняя посылка — оплаченный выходной. Найдите того, кому ещё нужно разносить подарки."
+    ],
+    "gn_santadone": [
+      "Three parcels delivered. The courier is off duty. For once, nobody asked you to sign anything.",
+      "Три подарка вручены. Курьер отдыхает. Впервые вас не попросили нигде расписаться."
+    ],
+    "gn_rest": [
+      "[The sack is empty except for a note.] Please deliver this sack back to the workshop.",
+      "[В пустом мешке записка.] Просьба доставить этот мешок обратно в мастерскую."
+    ],
+    "gn_needpilot": [
+      "Next parcel: a compass. Find the pilot in the hall.",
+      "Вторая посылка — компас. Найдите пилота в зале."
+    ],
+    "gn_needpost": [
+      "A day off for the courier. Don't let him sign it over to someone else.",
+      "Выходной для курьера. Не дайте ему переписать его на кого-нибудь ещё."
+    ],
+    "ms_flight_case": [
+      "Airlock • Whiteout",
+      "Шлюз • Белая мгла"
+    ],
+    "ms_back": [
+      "Shelter • Return",
+      "Вернуться в убежище"
+    ],
+    "ms_ice": [
+      "Frozen relay",
+      "Обледеневшая антенна"
+    ],
+    "ms_drift": [
+      "Snowball crate",
+      "Ящик со снежками"
+    ],
+    "ms_frost": [
+      "R7 • Repair droid",
+      "Р7 • Ремонтник"
+    ],
+    "ms_watch": [
+      "West guide light",
+      "Западный огонь"
+    ],
+    "ms_clean": [
+      "M0-P • Sanitation",
+      "ШВ-А • Уборка"
+    ],
+    "ms_bags": [
+      "Lost luggage",
+      "Забытый багаж"
+    ],
+    "ms_tea_table": [
+      "Cantina • Hot punch",
+      "Буфет • Горячий пунш"
+    ],
+    "ms_bench_w": [
+      "Pazaak • Friendly game",
+      "Пазаак • Товарищеская партия"
+    ],
+    "ms_bench_e": [
+      "Dance off • Follow the pilot",
+      "Танцы • Повторяйте за пилотом"
+    ],
+    "ms_snap": [
+      "Group portrait",
+      "Общее фото"
+    ],
+    "ms_race": [
+      "Droid sprint",
+      "Гонка дроидов"
+    ],
+    "ms_fast": [
+      "Bolt",
+      "Болтик"
+    ],
+    "ms_slow": [
+      "Nut",
+      "Гайка"
+    ],
+    "ms_trim": [
+      "Tree ornaments",
+      "Ёлочные игрушки"
+    ],
+    "gn_wait": [
+      "Pilot: Let us land first!",
+      "Пилот: Сначала дайте нам сесть!"
+    ],
+    "gn_out": [
+      "Find R7 by the west light. Stand still and press G to throw snow.",
+      "Р7 у западного огня. Остановитесь и нажмите G для броска снежка."
+    ],
+    "gn_in": [
+      "Airlock sealed. Hot punch by the benches!",
+      "Шлюз закрыт. У скамеек разливают пунш!"
+    ],
+    "gn_west": [
+      "Droid tracks lead north. Break the ice on the relay.",
+      "Следы дроида ведут на север. Сколите лёд с антенны."
+    ],
+    "gn_search": [
+      "No signal. Switch on the west light first.",
+      "Нет сигнала. Включите западный огонь."
+    ],
+    "gn_thaw": [
+      "Relay online. R7 whistles east of here, by the crate.",
+      "Есть сигнал! Р7 свистит у ящика на востоке."
+    ],
+    "gn_found": [
+      "R7: Rescue accepted! Pack snowballs at the crate.",
+      "Р7: Спасение принято! Слепите снежки у ящика."
+    ],
+    "gn_ready": [
+      "Three shots. Hit R7 twice on the low beep.",
+      "Три снежка. Попадите в Р7 дважды на низкий гудок."
+    ],
+    "gn_lowbeep": [
+      "Low beep • R7 exposed!",
+      "Низкий гудок • Р7 открыт!"
+    ],
+    "gn_highbeep": [
+      "High beep • R7 takes cover!",
+      "Высокий гудок • Р7 в укрытии!"
+    ],
+    "gn_hit": [
+      "Direct hit! One more!",
+      "Попадание! Ещё одно!"
+    ],
+    "gn_miss": [
+      "Miss! R7 is trying not to laugh.",
+      "Мимо! Р7 пытается не смеяться."
+    ],
+    "gn_win": [
+      "R7 concedes. Requesting transfer to Tatooine.",
+      "Р7 сдаётся. Просит перевести его на Татуин."
+    ],
+    "gn_lose": [
+      "R7 wins. Try again at the crate.",
+      "Р7 победил. Попробуйте снова у ящика."
+    ],
+    "gn_theft": [
+      "M0-P: Gifts are clutter. Confiscated. Show a luggage receipt.",
+      "ШВ-А: Подарки — мусор. Изъяты. Предъявите багажную квитанцию."
+    ],
+    "gn_paper": [
+      "A receipt in the lost luggage reads: One cleaning droid. Gift wrapped.",
+      "В багаже квитанция на одного дроида-уборщика в подарочной упаковке."
+    ],
+    "gn_return": [
+      "M0-P: I am the gift?! Take the parcels. You never saw me.",
+      "ШВ-А: Я и есть подарок?! Заберите свёртки. Вы меня не видели."
+    ],
+    "gn_sweep": [
+      "M0-P is hiding from the wrapping paper.",
+      "ШВ-А прячется от обёрточной бумаги."
+    ],
+    "gn_drink": [
+      "Pilot: That's my emergency coolant mug. Relax, I washed it.",
+      "Пилот: Это моя кружка для антифриза. Спокойно, я её вымыл."
+    ],
+    "gn_drinktwo": [
+      "Courier: The pilot washed it. With what, he never said.",
+      "Курьер: Пилот её вымыл. Чем именно — не уточнил."
+    ],
+    "gn_dance": [
+      "Dance off! Tap on a spin. Wait on a bow.",
+      "Танцы! На вращении нажимайте, на поклоне ждите."
+    ],
+    "gn_photo": [
+      "Look here! Nobody blink.",
+      "Смотрим сюда! Не моргать."
+    ],
+    "gn_finish": [
+      "Bolt wins! Nut demands a recount of the wheels.",
+      "Болтик победил! Гайка требует пересчитать колёса."
+    ],
+    "gn_finishb": [
+      "Nut wins! Bolt blames the floor.",
+      "Гайка победила! Болтик винит покрытие."
+    ],
+    "gn_start": [
+      "First to the light! No thrusters this time.",
+      "Кто первым до огня! На этот раз без ускорителей."
+    ],
+    "gn_decor": [
+      "Tiny landing lights. One for each ship still out there.",
+      "Маленькие маяки. По одному для каждого корабля в пути."
+    ],
+    "gn_echoice": [
+      "[Static] Two sets of tracks. Only one droid.",
+      "[Помехи] Две цепочки следов. Всего один дроид."
+    ],
+    "gn_flash": [
+      "Hold that smile!",
+      "Улыбаемся!"
+    ],
+    "gn_trail": [
+      "Whiteout • Missing R7",
+      "Белая мгла • Пропавший Р7"
+    ],
+    "gn_pad": [
+      "Optional. Use the flight case east of the hall to go outside. Follow the west light. The green beacon brings you back.",
+      "По желанию. У восточного края зала найдите лётный кофр. На плато идите на западный огонь. Зелёный маяк вернёт вас в зал."
+    ],
+    "gn_happy": [
+      "R7 is safe. Pack snow at the supply case for a friendly match. Return to the hall via the green beacon.",
+      "Р7 в безопасности. У ящика со снежками можно начать игру. Вернитесь в зал через зелёный маяк."
+    ],
+    "gn_lost": [
+      "The disappearing gifts",
+      "Куда делись подарки"
+    ],
+    "gn_look": [
+      "Check the luggage beside the tea table. M0-P needs proof that gifts belong here.",
+      "Поищите багаж у чайного стола. Уборщику нужно доказать, что подарки здесь по праву."
+    ],
+    "gn_beat": [
+      "Watch the pilot. Repeat the move at the right bench. Two matches win!",
+      "Следите за пилотом. Повторите движение у правой скамьи. Нужно два совпадения!"
+    ],
+    "gn_movea": [
+      "Pilot spins! Tap the right bench now.",
+      "Пилот кружится! Нажмите на правую скамью."
+    ],
+    "gn_moveb": [
+      "Pilot bows. Hold still!",
+      "Пилот кланяется. Замрите!"
+    ],
+    "gn_moved": [
+      "The pilot bows to the new dance champion.",
+      "Пилот уступает танцпол новому чемпиону."
+    ],
+    "gn_offbeat": [
+      "A little early. Even the droids noticed.",
+      "Рановато. Даже дроиды заметили."
+    ],
+    "gn_retry": [
+      "Almost! Score six spins in three rounds. Tap the bench to try again.",
+      "\u0415\u0449\u0451 \u0440\u0430\u0437? \u041d\u0443\u0436\u043d\u043e 6 \u043e\u0447\u043a\u043e\u0432 \u0437\u0430 3 \u0440\u0430\u0443\u043d\u0434\u0430. \u041d\u0430\u0436\u043c\u0438\u0442\u0435 \u043d\u0430 \u0441\u043a\u0430\u043c\u044c\u044e."
+    ]
+  },
+  "winter": [
+    {
+      "tag": "ms_back",
+      "appearance": 152,
+      "x": 369,
+      "y": 25,
+      "z": 18.11,
+      "bearing": 0.0,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_watch",
+      "appearance": 152,
+      "x": 358,
+      "y": 25,
+      "z": 18.11,
+      "bearing": 0.0,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_ice",
+      "appearance": 314,
+      "x": 358,
+      "y": 34,
+      "z": 18.11,
+      "bearing": 0.0,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_drift",
+      "appearance": 72,
+      "x": 366,
+      "y": 34,
+      "z": 18.11,
+      "bearing": 0.0,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_snap",
+      "appearance": 39,
+      "x": -2.5,
+      "y": 68.4,
+      "z": 21.4,
+      "bearing": 0.0,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_race",
+      "appearance": 152,
+      "x": 4.7,
+      "y": 66.1,
+      "z": 21.4,
+      "bearing": 0.0,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_trim",
+      "appearance": 138,
+      "x": -1.42,
+      "y": 76.4,
+      "z": 21.4,
+      "bearing": 0.0,
+      "script": "ms_winter"
+    }
+  ]
+}

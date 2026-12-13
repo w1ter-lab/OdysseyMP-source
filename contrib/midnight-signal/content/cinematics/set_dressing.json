@@ -1,0 +1,45 @@
+{
+  "stations": {
+    "ms_brief": {"appearance": 53, "x": -0.31, "y": 40.64, "bearing": 1.57},
+    "ms_relay": {"appearance": 292, "x": 2.8, "y": 30.15, "bearing": 0.0},
+    "ms_heat": {"appearance": 154, "x": 5.7, "y": 37.5, "bearing": -1.57},
+    "ms_beacon_a": {"appearance": 152, "x": -4.35, "y": 67.55, "bearing": 0.0},
+    "ms_beacon_b": {"appearance": 152, "x": 6.35, "y": 67.55, "bearing": 0.0},
+    "ms_dispatch": {"appearance": 53, "x": 8.15, "y": 67.1, "bearing": -1.98},
+    "ms_lights": {"spawn": false},
+    "ms_greeting": {"appearance": 53, "x": -6.68, "y": 70.78, "bearing": 1.49},
+    "ms_final": {"appearance": 293, "x": -4.14, "y": 75.47, "bearing": -2.38},
+    "ms_log": {"appearance": 125, "support": "ms_log_stand", "bearing": 1.42},
+    "ms_map": {"appearance": 125, "support": "ms_map_stand", "bearing": -1.76},
+    "ms_schedule": {"appearance": 125, "support": "ms_sched_stand", "bearing": 1.63},
+    "ms_cargo": {"appearance": 72, "x": 8.27, "y": 70.64, "bearing": -1.57},
+    "ms_archive": {"appearance": 292, "x": -6.24, "y": 72.42, "z": 21.4, "bearing": 1.23},
+    "ms_coupling": {"support": "ms_service_top", "bearing": 0.0}
+  },
+  "remove_props": ["ms_medbox", "ms_lane_w", "ms_lane_e"],
+  "replace_props": {
+    "ms_bench_w": {"appearance": 305, "x": 2.85, "y": 77.06, "bearing": -0.39},
+    "ms_bench_e": {"appearance": 305, "x": 5.35, "y": 75.22, "bearing": -1.22},
+    "ms_spares": {"x": 22.25, "y": 52.32}
+  },
+  "props": [
+    {"tag": "ms_gate_comms", "appearance": 306, "x": 8.67, "y": 66.92, "z": 21.4, "bearing": -1.98},
+    {"tag": "ms_rec_booth", "appearance": 306, "x": -7.16, "y": 70.78, "z": 21.4, "bearing": 1.49},
+    {"tag": "ms_cell_l", "appearance": 154, "x": 1.77, "y": 29.68, "z": 21.8, "bearing": 0.2},
+    {"tag": "ms_cell_r", "appearance": 154, "x": 3.83, "y": 29.68, "z": 21.8, "bearing": -0.2},
+    {"tag": "ms_relay_bank", "appearance": 306, "x": 2.8, "y": 29.62, "z": 21.8, "bearing": 0.0},
+    {"tag": "ms_comms_rack", "appearance": 306, "x": -0.92, "y": 40.59, "z": 21.37, "bearing": 1.57},
+    {"tag": "ms_log_stand", "appearance": 308, "x": -0.44, "y": 39.37, "z": 21.37, "bearing": 1.57},
+    {"tag": "ms_map_stand", "appearance": 308, "x": 8.45, "y": 68.88, "z": 21.4, "bearing": -1.76},
+    {"tag": "ms_sched_stand", "appearance": 308, "x": -6.5, "y": 69.3, "z": 21.4, "bearing": 1.63},
+    {"tag": "ms_service_top", "appearance": 308, "x": 20.65, "y": 52.32, "z": 21.4, "bearing": 0.0},
+    {"tag": "ms_heat_box", "appearance": 306, "x": 6.14, "y": 37.5, "z": 21.37, "bearing": -1.57},
+    {"tag": "ms_hatch", "appearance": 152, "x": 4.43, "y": 37.5, "z": 21.37, "bearing": 0.0},
+    {"tag": "ms_flight_case", "appearance": 39, "x": 8.15, "y": 71.9, "z": 21.4, "bearing": 0.25},
+    {"tag": "ms_bags", "appearance": 39, "x": 0.92, "y": 77.27, "z": 21.4, "bearing": 1.57},
+    {"tag": "ms_pack", "appearance": 3, "x": 1.22, "y": 76.64, "z": 21.4, "bearing": -0.32},
+    {"tag": "ms_tea_table", "appearance": 308, "x": 3.64, "y": 75.59, "z": 21.4, "bearing": -0.47},
+    {"tag": "ms_cup_a", "appearance": 188, "x": 3.21, "y": 75.81, "z": 21.4, "bearing": 0.0, "mount_height": 0.894},
+    {"tag": "ms_cup_b", "appearance": 188, "x": 4.12, "y": 75.35, "z": 21.4, "bearing": 0.0, "mount_height": 0.894}
+  ]
+}

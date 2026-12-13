@@ -1,0 +1,15 @@
+[
+  {"tag":"ms_brief", "en":"Outpost intercom", "ru":"Диспетчерская связь", "x":2.7,"y":37.5,"z":21.37,"bearing":3.14},
+  {"tag":"ms_relay", "en":"Communications relay", "ru":"Ретранслятор связи", "x":-0.8,"y":30.5,"z":21.8,"bearing":1.57},
+  {"tag":"ms_heat", "en":"Heater bypass", "ru":"Резервный контур отопления", "x":5.9,"y":28.9,"z":21.8,"bearing":-1.57},
+  {"tag":"ms_beacon_a", "en":"Approach beacon", "ru":"Маяк подлёта", "x":-5.0,"y":67.0,"z":21.4,"bearing":1.57},
+  {"tag":"ms_beacon_b", "en":"Landing beacon", "ru":"Посадочный маяк", "x":5.0,"y":68.5,"z":21.4,"bearing":-1.57},
+  {"tag":"ms_dispatch", "en":"Shuttle clearance", "ru":"Разрешение на посадку", "x":-3.5,"y":73.4,"z":21.4,"bearing":0.0},
+  {"tag":"ms_lights", "en":"Hall decorations", "ru":"Гирлянды в зале", "x":-5.8,"y":72.0,"z":21.4,"bearing":1.57},
+  {"tag":"ms_greeting", "en":"Message recorder", "ru":"Запись поздравления", "x":7.0,"y":66.7,"z":21.4,"bearing":-1.57},
+  {"tag":"ms_final", "en":"Midnight transmitter", "ru":"Полуночный передатчик", "x":-5.3,"y":75.0,"z":21.4,"bearing":1.57},
+  {"tag":"ms_log", "en":"Missing shuttle log", "ru":"Журнал пропавшего шаттла", "x":-5.3,"y":69.5,"z":21.4,"bearing":1.57},
+  {"tag":"ms_map", "en":"Beacon diagram", "ru":"Схема маяков", "x":-4.0,"y":65.5,"z":21.4,"bearing":1.57},
+  {"tag":"ms_cargo", "en":"Shuttle cargo label", "ru":"Маркировка груза", "x":5.5,"y":74.2,"z":21.4,"bearing":-1.57},
+  {"tag":"ms_archive", "en":"Offline receiver", "ru":"Отключённый приёмник", "x":6.8,"y":71.5,"z":21.4,"bearing":-1.57}
+]

@@ -1,0 +1,40 @@
+{
+  "stations": [
+    {"tag":"ms_schedule", "appearance":125, "script":"ms_schedule", "en":"Broadcast log", "ru":"Журнал эфира", "x":-2.95,"y":74.7,"z":21.4,"bearing":0.0,"mount_height":0.48},
+    {"tag":"ms_coupling", "appearance":154, "en":"Spare power coupling", "ru":"Запасная силовая муфта", "x":20.7,"y":53.0,"z":21.4,"bearing":0.0},
+    {"tag":"ms_socket", "appearance":314, "en":"Antenna power feed", "ru":"Узел питания антенны", "x":23.1,"y":54.6,"z":21.4,"bearing":-1.57}
+  ],
+  "props": [
+    {"tag":"ms_spares", "appearance":77, "x":21.7,"y":52.25,"z":21.4,"bearing":0.0},
+    {"tag":"ms_installed", "appearance":154, "x":22.4,"y":54.7,"z":21.4,"bearing":-1.57,"spawn":false}
+  ],
+  "speakers": {
+    "ms_pilot": {"prelude":"pilot_preface", "message":"pilot_message"},
+    "ms_passenger": {"prelude":"tech_preface", "message":"tech_message", "name":["Shuttle technician", "Техник шаттла"]},
+    "ms_passenger2": {"prelude":"courier_preface", "message":"courier_message", "name":["Supply courier", "Курьер снабжения"]}
+  },
+  "lines": {
+    "shuttle": ["Before Midnight. We're safe. Ask us for messages in the hall. The antenna feed is past the east airlock, through the next door. Spare coupling on the left.", "До полуночи. Мы в безопасности. Запишите наши сообщения в зале. Питание антенны за восточным шлюзом, через следующую дверь. Запасная муфта слева."],
+    "chapter_title": ["Before Midnight", "До полуночи"],
+    "chapter_tasks": ["Collect the pilot's, technician's and courier's messages in the hall. Through the east airlock and the next door, fit the spare coupling to the antenna feed.", "Соберите сообщения пилота, техника и курьера в зале. За восточным шлюзом пройдите ещё одну дверь и установите запасную муфту в узел питания антенны."],
+    "chapter_waiting": ["Give us a moment. We just came in from the cold.", "Дайте нам минутку. Мы только с мороза."],
+    "chapter_record": ["May I record a few words for tonight's broadcast?", "Можно записать пару слов для сегодняшнего эфира?"],
+    "chapter_later": ["Take your time. I'll come back.", "Отдохните. Я ещё вернусь."],
+    "chapter_end": ["[Stop recording]", "[Остановить запись]"],
+    "chapter_recorded": ["You have my part of the recording. Thanks for getting us home.", "Мои слова уже в записи. Спасибо, что помогли нам вернуться."],
+    "pilot_preface": ["I lost the runway in the snow. Then your two lights came through. I knew exactly where to put her down.", "Полоса исчезла в снегу. Потом я увидел два ваших огня и сразу понял, куда сажать шаттл."],
+    "pilot_message": ["To everyone guiding ships home tonight: keep those lights burning. You brought us home.", "Всем, кто сегодня встречает корабли: не гасите огни. Благодаря вам мы вернулись."],
+    "tech_preface": ["I thought we'd spend the whole night nursing the heaters on that shuttle. Now I can feel my fingers again.", "Я думала, мы всю ночь будем возиться с обогревом шаттла. Сейчас хоть пальцы снова чувствую."],
+    "tech_message": ["If you're on the night watch, pass the next crew a hot cup. It makes a bigger difference than you think.", "Если вы в ночной смене, передайте тем, кто вас сменит, кружку горячего. Поверьте, это многое меняет."],
+    "courier_preface": ["All the parcels made it. I was so worried about the delivery that I forgot we had people waiting for us, too.", "Все посылки целы. Я так переживал за доставку, что забыл: нас самих тоже кто-то ждёт."],
+    "courier_message": ["To everyone waiting for someone to get home: leave a place at the table. We're on our way.", "Всем, кто ждёт кого-то домой: оставьте место за столом. Мы скоро будем."],
+    "chapter_need_coupling": ["The antenna feed has an empty socket. The spare power coupling is beside the supply drum by the door.", "В узле питания антенны пустое гнездо. Запасная муфта лежит у грузового контейнера возле двери."],
+    "chapter_coupling": ["Spare coupling taken. Fit it into the antenna power feed at the back of this bay.", "Запасная муфта взята. Установите её в узел питания антенны в глубине отсека."],
+    "chapter_power": ["The coupling is seated. Green light: the antenna has power. Head back through the airlock to the hall.", "Муфта установлена. Зелёный огонь: питание на антенну подано. Возвращайтесь через шлюз в зал."],
+    "chapter_need_messages": ["Antenna power is ready. Get the missing messages from the pilot, technician and courier in the hall.", "Питание антенны готово. Соберите недостающие сообщения пилота, техника и курьера в зале."],
+    "chapter_need_power": ["All three messages are recorded. Fit the spare coupling past the east airlock to power the antenna.", "Все три сообщения записаны. Поставьте запасную муфту в отсеке за восточным шлюзом, чтобы запитать антенну."],
+    "chapter_mix": ["Antenna powered. All three messages are in. Return to the hall recorder to review the broadcast.", "Антенна запитана. Все три сообщения получены. Вернитесь к записывающему устройству в зале и проверьте передачу."],
+    "chapter_preview": ["Preview: to the crews keeping the lights on, to everyone on the night watch, and to those waiting at home. We're on our way.", "Предпросмотр: тем, кто зажигает огни, всем в ночной смене и тем, кто ждёт дома. Мы скоро будем."],
+    "chapter_schedule": ["Recording ready. The broadcast opens {opens} ({zone}). Until then, you can preview the recording in the hall.", "Запись готова. Эфир откроется {opens} ({zone}). До этого запись можно просмотреть в зале."]
+  }
+}

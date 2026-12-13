@@ -1,0 +1,33 @@
+{
+  "stations": {
+    "ms_brief":    {"appearance": 14,  "en": "Outpost intercom", "ru": "Диспетчерская связь"},
+    "ms_relay":    {"appearance": 292, "en": "Outpost radio", "ru": "Радиостанция аванпоста"},
+    "ms_heat":     {"appearance": 154, "en": "Heater power coupling", "ru": "Муфта питания обогрева", "x": 4.7, "y": 37.4, "z": 21.37},
+    "ms_beacon_a": {"appearance": 152, "en": "West approach beacon", "ru": "Западный маяк захода", "x": -4.8, "y": 66.8},
+    "ms_beacon_b": {"appearance": 152, "en": "East approach beacon", "ru": "Восточный маяк захода", "x": 4.9, "y": 68.5},
+    "ms_dispatch": {"appearance": 14,  "en": "Airlock radio", "ru": "Радиостанция шлюза", "x": 5.85, "y": 65.5, "bearing": -0.78},
+    "ms_lights":   {"appearance": 15,  "en": "Hall lighting switch", "ru": "Выключатель света в зале", "x": -5.8, "y": 70.7, "bearing": 1.57, "mount_height": 1.0},
+    "ms_greeting": {"appearance": 293, "x": -3.8, "y": 75.0, "bearing": 0.0},
+    "ms_final":    {"appearance": 24,  "x": -2.0, "y": 76.9, "bearing": 0.0},
+    "ms_log":      {"appearance": 39,  "x": -4.7, "y": 70.7, "bearing": 1.57},
+    "ms_map":      {"appearance": 114, "x": -5.3, "y": 67.7, "bearing": 1.57},
+    "ms_cargo":    {"appearance": 72,  "x": 5.1, "y": 72.6, "bearing": -1.57},
+    "ms_archive":  {"appearance": 24,  "x": -5.8, "y": 72.2, "bearing": 1.57}
+  },
+  "props": [
+    {"tag": "ms_bench_w", "appearance": 308, "x": -3.0, "y": 73.1, "z": 21.4, "bearing": 1.57},
+    {"tag": "ms_bench_e", "appearance": 308, "x": 3.8, "y": 74.4, "z": 21.4, "bearing": -1.57},
+    {"tag": "ms_medbox",  "appearance": 270, "x": 2.8, "y": 75.3, "z": 21.4, "bearing": 0.0},
+    {"tag": "ms_lane_w",  "appearance": 189, "x": -5.25, "y": 66.35, "z": 21.4, "bearing": 0.0},
+    {"tag": "ms_lane_e",  "appearance": 189, "x": 5.25, "y": 69.25, "z": 21.4, "bearing": 0.0}
+  ],
+  "lines": {
+    "brief": ["The storm cut our radio and heat. Restore the radio and the power coupling before we guide the shuttle in.", "Метель оборвала связь и отопление. Почините радиостанцию и муфту питания, прежде чем заводить шаттл."],
+    "first": ["Radio and heat are back. Follow the left passage to the hall. Light the two approach beacons, then call the pilot from the east airlock.", "Связь и отопление восстановлены. Идите в зал через левый проход. Включите два маяка и вызовите пилота у восточного шлюза."],
+    "beacon_a": ["West beacon on. The other marker is across the hall, beside the airlock.", "Западный маяк горит. Второй ищите напротив, у шлюза."],
+    "beacon_b": ["East beacon on. When both lights are on, call the pilot from the airlock radio.", "Восточный маяк горит. Когда оба огня включены, вызовите пилота по радио у шлюза."],
+    "inbound": ["Pilot over radio: I see both lights. Two passengers aboard. Keep the door clear while I bring them in.", "Пилот по радио: вижу оба огня. На борту двое пассажиров. Освободите шлюз, сейчас я их приведу."],
+    "shuttle": ["Pilot: Everyone is inside. Give them a moment to warm up. The hall switch and the recorder are on the west side.", "Пилот: все внутри. Дайте им немного согреться. Выключатель света и запись поздравления на западной стороне зала."],
+    "lights": ["The hall lights are on. The passengers are warming up.", "В зале зажёгся свет. Пассажиры отогреваются."]
+  }
+}
