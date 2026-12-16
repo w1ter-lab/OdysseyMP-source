@@ -15,7 +15,7 @@ Input stays local; nothing about a pad goes on the co-op wire.
 
    | mode | when | what the pad does |
    |---|---|---|
-   | World | the party in the world, third-person camera | left stick walks (W/S/Z/C), right stick turns the camera (A/D) and pitches it (Page Up/Page Down), buttons do their bound actions, Start opens the game menu |
+   | World | the party in the world, third-person camera | left stick walks (W/S/Z/C), right stick turns the camera (A/D), pitches it (Page Up/Page Down), and slides the pointer, buttons do their bound actions, Start opens the game menu |
    | Menu | any other screen and the confirm popup | D-pad and left stick move focus (held, they repeat after 0.4 s every 0.12 s), A uses the focused control, B and Start back out (Escape) |
    | Minigame | swoop race, turret | stick and D-pad are the arrow keys, A or the right trigger fire (Space) |
    | None | cutscenes, movies | B and Start back out |

@@ -1004,6 +1004,54 @@ void Game::updatePad(float dt) {
     for (const auto &output : _padInput.update(dt, padMode())) {
         applyPadOutput(output);
     }
+    moveCursorFromPad(dt);
+}
+
+void Game::moveCursorFromPad(float dt) {
+    if (relativeMouseMode() || padMode() == PadMode::None) {
+        return;
+    }
+    int width = std::max(1, _options.graphics.width);
+    int height = std::max(1, _options.graphics.height);
+    if (!_cursorHomed) {
+        _cursorHomed = true;
+        if (_cursorPosition.x == 0 && _cursorPosition.y == 0) {
+            _cursorFloat = {width * 0.5f, height * 0.5f};
+            _cursorPosition = {width / 2, height / 2};
+            if (_pointer) {
+                _pointer->setPosition(_cursorPosition);
+            }
+        } else {
+            _cursorFloat = {static_cast<float>(_cursorPosition.x), static_cast<float>(_cursorPosition.y)};
+        }
+    }
+    float dead = _padInput.deadZone();
+    auto shaped = [dead](float value) {
+        float magnitude = std::fabs(value);
+        if (magnitude <= dead || dead >= 1.0f) {
+            return 0.0f;
+        }
+        float sign = value < 0.0f ? -1.0f : 1.0f;
+        return sign * (magnitude - dead) / (1.0f - dead);
+    };
+    // SDL's Y axis is positive downward, same as the window.
+    float mx = shaped(_padInput.axisValue(input::GamepadAxis::RightX));
+    float my = shaped(_padInput.axisValue(input::GamepadAxis::RightY));
+    constexpr float kCursorSpeed = 1400.0f;
+    if (dt > 0.0f && (mx != 0.0f || my != 0.0f)) {
+        _cursorFloat.x = std::clamp(_cursorFloat.x + mx * kCursorSpeed * dt, 0.0f, static_cast<float>(width - 1));
+        _cursorFloat.y = std::clamp(_cursorFloat.y + my * kCursorSpeed * dt, 0.0f, static_cast<float>(height - 1));
+    }
+    glm::ivec2 next {std::lround(_cursorFloat.x), std::lround(_cursorFloat.y)};
+    if (next == _cursorPosition) {
+        return;
+    }
+    glm::vec2 kept = _cursorFloat;
+    handleTranslated(input::Event::newMouseMotion(input::MouseMotionEvent(
+        next.x, next.y,
+        static_cast<float>(next.x - _cursorPosition.x),
+        static_cast<float>(next.y - _cursorPosition.y))));
+    _cursorFloat = kept;
 }
 
 void Game::applyPadOutput(const PadOutput &output) {
@@ -1743,6 +1791,8 @@ bool Game::handleDeveloperKeyDown(const input::KeyEvent &event) {
 bool Game::handleMouseMotion(const input::MouseMotionEvent &event) {
     _pointer->setPosition({event.x, event.y});
     _cursorPosition = {event.x, event.y};
+    _cursorFloat = {static_cast<float>(event.x), static_cast<float>(event.y)};
+    _cursorHomed = true;
     return false;
 }
 

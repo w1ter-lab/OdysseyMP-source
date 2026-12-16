@@ -573,6 +573,8 @@ public:
     bool hasPadCapture() const { return static_cast<bool>(_padCapture); }
     /** Time passes for the pad: held menu directions repeat. */
     void updatePad(float dt);
+    /** Right stick slides the drawn pointer. The mouse is the only other thing that moves it. */
+    void moveCursorFromPad(float dt);
     /** Push the settings into the running options, then save them. */
     void applyUserSettings(bool save = true);
     /** Pick and cycle radius, metres from the camera (design note p1_ui, "Selection radius"). */
@@ -1621,6 +1623,8 @@ private:
     // Co-op chat line and pings (coopchatui.h); the HUD draws them.
     CoopChatInput _chatInput;
     glm::ivec2 _cursorPosition {0};
+    glm::vec2 _cursorFloat {0.0f};
+    bool _cursorHomed {false};
     /** Co-op: the event went to the chat line (open, typing, sent or cancelled). */
     bool handleChatInput(const input::Event &event);
     /** Co-op: ping the object under the cursor, else the ground point under it. */
