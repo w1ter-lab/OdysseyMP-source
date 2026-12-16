@@ -299,7 +299,10 @@ TEST_F(PadInputTest, the_left_stick_walks_and_the_right_stick_turns_the_camera) 
     walking(GamepadAxis::RightX, 0.0f, KeyAction::CameraRotateLeft, false);
     walking(GamepadAxis::RightX, 0.8f, KeyAction::CameraRotateRight, true);
     walking(GamepadAxis::RightX, 0.0f, KeyAction::CameraRotateRight, false);
-    EXPECT_TRUE(world(axis(GamepadAxis::RightY, 1.0f)).empty()) << "the camera has no vertical turn";
+    walking(GamepadAxis::RightY, -0.8f, KeyAction::CameraPitchUp, true);
+    walking(GamepadAxis::RightY, 0.0f, KeyAction::CameraPitchUp, false);
+    walking(GamepadAxis::RightY, 0.8f, KeyAction::CameraPitchDown, true);
+    walking(GamepadAxis::RightY, 0.0f, KeyAction::CameraPitchDown, false);
 }
 
 TEST_F(PadInputTest, a_stick_has_a_dead_zone_and_a_little_hysteresis) {

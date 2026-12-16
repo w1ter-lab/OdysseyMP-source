@@ -145,6 +145,9 @@ public:
     void setDeadZone(float deadZone);
     float deadZone() const { return _deadZone; }
 
+    /** Last value of an axis, -1..1 (triggers 0..1). Zero until the pad reports it. */
+    float axisValue(input::GamepadAxis axis) const;
+
     /** Handle one gamepad event (anything else is ignored); the outputs, in order. */
     std::vector<PadOutput> handle(const input::Event &event, PadMode mode);
 

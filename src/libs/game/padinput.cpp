@@ -260,6 +260,11 @@ void PadInput::setDeadZone(float deadZone) {
     _deadZone = std::clamp(deadZone, 0.0f, 0.9f);
 }
 
+float PadInput::axisValue(GamepadAxis axis) const {
+    auto found = _axes.find(axis);
+    return found == _axes.end() ? 0.0f : found->second;
+}
+
 std::vector<PadOutput> PadInput::releaseAll() {
     std::vector<PadOutput> out;
     for (auto &[token, release] : _releases) {
@@ -268,6 +273,7 @@ std::vector<PadOutput> PadInput::releaseAll() {
     _releases.clear();
     _held.clear();
     _stickDirections.clear();
+    _axes.clear();
     _repeating.reset();
     return out;
 }
@@ -378,6 +384,10 @@ void PadInput::stickDirection(int direction, bool pressed, PadMode mode, std::ve
         case 2:
             action = positive ? KeyAction::CameraRotateRight : KeyAction::CameraRotateLeft;
             break;
+        case 3:
+            // Stick down looks down. SDL's Y axis is positive downward, same as the left stick.
+            action = positive ? KeyAction::CameraPitchDown : KeyAction::CameraPitchUp;
+            break;
         default:
             break;
         }
@@ -405,6 +415,7 @@ void PadInput::stickDirection(int direction, bool pressed, PadMode mode, std::ve
 }
 
 void PadInput::axis(GamepadAxis which, float value, PadMode mode, std::vector<PadOutput> &out) {
+    _axes[which] = value;
     if (which == GamepadAxis::LeftTrigger || which == GamepadAxis::RightTrigger) {
         auto button = which == GamepadAxis::LeftTrigger ? GamepadButton::LeftTrigger : GamepadButton::RightTrigger;
         bool held = _held.count(button) > 0;

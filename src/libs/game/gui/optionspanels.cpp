@@ -818,7 +818,9 @@ void OptionsPanel::refreshKeyList() {
     events->clearItems();
     for (const auto &info : keyActionInfos()) {
         std::string label = info.action == KeyAction::CoopPing ? "Co-op Ping" :
-                            info.action == KeyAction::CoopChat ? "Co-op Chat" : info.name;
+                            info.action == KeyAction::CoopChat ? "Co-op Chat" :
+                            info.action == KeyAction::CameraPitchUp ? "Camera Pitch Up" :
+                            info.action == KeyAction::CameraPitchDown ? "Camera Pitch Down" : info.name;
         if (table) {
             for (int row = 0; row < table->getRowCount(); ++row) {
                 if (table->getString(row, "name") == info.name) {

@@ -59,9 +59,17 @@ private:
     glm::vec3 _targetPosition {0.0f};
     bool _rotateCCW {false};
     bool _rotateCW {false};
+    bool _pitchUp {false};
+    bool _pitchDown {false};
     float _rotationSpeed {0.0f};
+    // Radians added to the camera style's rest pose. Positive looks down.
+    float _pitchOffset {0.0f};
 
     void updateSceneNode();
+    glm::vec3 offsetForPitch(float pitch) const;
+    bool pitchAllowed(float pitch) const;
+    /** Moves the pitch offset, stopping at the pose the style can still hold. */
+    bool addPitch(float delta);
     float projectionFovy() const override;
 
     bool handleKeyDown(const input::KeyEvent &event);
