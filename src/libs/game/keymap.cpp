@@ -70,6 +70,8 @@ const std::vector<KeyActionInfo> &keyActionInfos() {
         {KeyAction::GameMenu, "GUI", KeyCode::Escape, KeyCode::Unknown, false},
         {KeyAction::CoopChat, "CoopChat", KeyCode::T, KeyCode::Unknown, true},
         {KeyAction::CoopPing, "CoopPing", KeyCode::N, KeyCode::Unknown, true},
+        {KeyAction::CameraPitchUp, "CameraPitchUp", KeyCode::PageUp, KeyCode::PageUp, true},
+        {KeyAction::CameraPitchDown, "CameraPitchDown", KeyCode::PageDown, KeyCode::PageDown, true},
     };
     return infos;
 }

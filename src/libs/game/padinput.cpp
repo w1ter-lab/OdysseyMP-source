@@ -378,6 +378,10 @@ void PadInput::stickDirection(int direction, bool pressed, PadMode mode, std::ve
         case 2:
             action = positive ? KeyAction::CameraRotateRight : KeyAction::CameraRotateLeft;
             break;
+        case 3:
+            // Stick down looks down. SDL's Y axis is positive downward, same as the left stick.
+            action = positive ? KeyAction::CameraPitchDown : KeyAction::CameraPitchUp;
+            break;
         default:
             break;
         }

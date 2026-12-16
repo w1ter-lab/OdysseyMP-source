@@ -75,6 +75,9 @@ enum class KeyAction {
     // Co-op only, not keymap.2da rows: the chat line and a ping at the cursor.
     CoopChat,
     CoopPing,
+    // Not keymap.2da rows. The right stick pitches the third-person camera.
+    CameraPitchUp,
+    CameraPitchDown,
     Count
 };
 
