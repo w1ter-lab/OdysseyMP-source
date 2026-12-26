@@ -41,7 +41,14 @@ namespace {
 // Sorted FNV-1a fingerprints of the exact UTF-8 source text after developer
 // notes are stripped. The expansion shares translations across repeated TLK
 // records without shipping copies of their original text.
-constexpr std::pair<std::uint64_t, std::string_view> kRussianExpansion[] {
+// Let lookup measure only the matched literal. Scanning every translation in
+// a constexpr string_view constructor exhausts GCC's evaluation budget.
+struct RussianExpansionEntry {
+    std::uint64_t fingerprint;
+    const char *translation;
+};
+
+constexpr RussianExpansionEntry kRussianExpansion[] {
 #include "russian-expansion.inc"
 };
 
@@ -54,8 +61,8 @@ std::string_view findRussianExpansion(std::string_view text) {
 
     const auto end = std::end(kRussianExpansion);
     const auto entry = std::lower_bound(std::begin(kRussianExpansion), end, hash,
-        [](const auto &row, std::uint64_t value) { return row.first < value; });
-    return entry != end && entry->first == hash ? entry->second : std::string_view {};
+        [](const auto &row, std::uint64_t value) { return row.fingerprint < value; });
+    return entry != end && entry->fingerprint == hash ? std::string_view(entry->translation) : std::string_view {};
 }
 
 const std::unordered_map<std::string_view, std::string_view> kRussianText {
