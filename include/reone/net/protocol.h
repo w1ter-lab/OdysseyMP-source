@@ -3,6 +3,7 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -22,7 +23,9 @@ namespace net {
  * floats, so nothing malformed reaches the game.
  */
 
-constexpr uint16_t kProtocolVersion = 29; // 29: player-owned Story Pazaak boards.
+constexpr uint16_t kProtocolVersion = 39; // 39: exchange icon references. 38: recipient equipment comparison. 37: trade inspection. 36: quantities in exchange offers. 35: party activities. 34: advisory dialogue votes.
+// 32: Story+ peer exchange.
+// 31: typed squad pings. // 30: distinguish module-local Story item templates.
 // 24: reader-targeted document/message popups.
 constexpr size_t kMaxStatusIcons = 32;
 // 23: owned flourish commands and per-character K2 combat behavior.
@@ -86,6 +89,15 @@ enum class MessageType : uint8_t {
     ChatSend = 100,       // client -> host: a chat line to relay
     ChatMessage = 101,    // host -> client: a relayed chat line
     PingSend = 102,       // client -> host: mark a point or object in the world
+    AidRequest = 107,
+    AidState = 108,
+    DialogueVote = 109,
+    VotePrompt = 110,
+    MenuActivity = 111,
+    PartyActivity = 112,
+    PartyJournal = 113,
+    ExchangeRequest = 105,
+    ExchangeView = 106,
     PingMarker = 103,     // host -> client: a short-lived marker to draw
     // Factions: numbered from 120 so in-flight branches do not collide.
     ReputationTable = 120, // host -> client: the host's faction reputation table, when it changes
@@ -599,6 +611,7 @@ struct Bye {
 enum class NoticeKind : uint8_t {
     Info = 0,
     Document = 8, // read-only multi-line datapad for its owning player
+    RoomLoop = 10, // generation, animation, phase in milliseconds, room resref
     ReaderMessage = 9, // contextual script message for its owning player
     Refusal = 1,
     Pause = 2,
@@ -671,6 +684,9 @@ struct InventoryItem {
     std::string resref;
     uint16_t stack {1};
     uint8_t flags {0};
+    int32_t nameRef {-1};
+    uint32_t baseCost {0};
+    uint8_t model {0};
 };
 
 /** The shared party inventory (design item 4), resent whenever it changes. */
@@ -678,6 +694,8 @@ struct SharedInventory {
     uint32_t owner {0}; // the host creature holding it (the player character)
     int32_t credits {0};
     std::vector<InventoryItem> items;
+    uint32_t components {0};
+    uint32_t chemicals {0};
 };
 
 struct SheetClass {
@@ -692,6 +710,8 @@ struct SheetEquipment {
     uint32_t upgrades {0};
     int16_t modelVariation {-1};
     std::array<int32_t, 6> upgradeSlots {{-1, -1, -1, -1, -1, -1}};
+    int32_t nameRef {-1};
+    uint32_t baseCost {0};
 };
 
 /**
@@ -724,6 +744,8 @@ struct GuestItem {
     uint32_t upgrades {0};       // installed upgrade rows (upgrade.2da bits), set at a workbench
     int16_t modelVariation {-1}; // a lightsaber's blade colour from a colour crystal, or -1
     std::optional<std::array<int32_t, 6>> upgradeSlots;
+    int32_t nameRef {-1};
+    std::optional<uint32_t> baseCost;
 };
 
 /**
@@ -999,9 +1021,107 @@ struct ChatMessage {
 };
 
 /** Client -> host: target 0 marks the point, otherwise the object (the host uses the object's own position). */
+enum class Activity : uint8_t {
+    Idle, Inventory, Equipment, LevelUp, Trading, Workbench, Terminal
+};
+// Guests report only local menus. The host resolves actors and shared interactions.
+struct PartyJournal {
+    struct Quest {
+        std::string plotId;
+        int32_t state;
+        bool completed;
+    };
+    uint32_t generation {};
+    std::string pinned;
+    std::vector<Quest> quests;
+};
+std::vector<uint8_t> encode(const PartyJournal &);
+bool decode(const std::vector<uint8_t> &, PartyJournal &);
+
+struct MenuActivity {
+    uint32_t generation {};
+    Activity menu {};
+};
+struct PartyActivity {
+    uint32_t generation {};
+    std::map<uint32_t, Activity> actors;
+};
+std::vector<uint8_t> encode(const MenuActivity &);
+std::vector<uint8_t> encode(const PartyActivity &);
+bool decode(const std::vector<uint8_t> &, MenuActivity &);
+bool decode(const std::vector<uint8_t> &, PartyActivity &);
+
+struct DialogueVote {
+    uint32_t round {};
+    uint8_t choice {}; // one-based, never a PickReply command
+};
+struct VotePrompt {
+    uint32_t round {};
+    uint32_t fingerprint {};
+    uint8_t choice {}; // host acknowledgement, zero before voting
+};
+std::vector<uint8_t> encode(const DialogueVote &);
+std::vector<uint8_t> encode(const VotePrompt &);
+bool decode(const std::vector<uint8_t> &, DialogueVote &);
+bool decode(const std::vector<uint8_t> &, VotePrompt &);
+
+struct AidRequest {
+    uint32_t target {}; // host object ID, zero cancels the sender's own attempt
+};
+enum class AidResult : uint8_t { Active, Raised, Interrupted, NoMedpac, NoKit, Blocked, Busy };
+struct AidState {
+    uint32_t helper {}, target {};
+    uint8_t percent {};
+    AidResult result {};
+};
+std::vector<uint8_t> encode(const AidRequest &);
+std::vector<uint8_t> encode(const AidState &);
+bool decode(const std::vector<uint8_t> &, AidRequest &);
+bool decode(const std::vector<uint8_t> &, AidState &);
+
+enum class ExchangeAction : uint8_t { Browse, Invite, Offer, Accept, Cancel };
+enum class ExchangePhase : uint8_t { Browse, Edit, Review, Done, Cancelled, Unavailable };
+struct ExchangePick {
+    uint32_t id {};
+    uint16_t quantity {};
+};
+struct ExchangeRequest {
+    ExchangeAction action {};
+    uint32_t token {}, peer {}, credits {};
+    std::vector<ExchangePick> items;
+};
+enum class ExchangeFit : uint8_t { None, Fits, ClearsOffHand, MissingFeat, Body, Restricted, Incompatible };
+struct ExchangeRow {
+    uint32_t id {};
+    std::string label;
+    int32_t nameRef {-1};
+    uint16_t quantity {};
+    int32_t descriptionRef {-1};
+    std::vector<std::string> details;
+    ExchangeFit fit {ExchangeFit::None};
+    std::string equippedName;
+    int32_t equippedRef {-1};
+    std::array<int32_t, 14> bonusDelta {};
+    std::string icon;
+};
+struct ExchangeView {
+    ExchangePhase phase {};
+    uint32_t token {}, wallet {}, mine {}, theirs {};
+    bool locked {}, accepted {};
+    std::string partner;
+    std::vector<ExchangeRow> rows, incoming;
+};
+std::vector<uint8_t> encode(const ExchangeRequest &);
+std::vector<uint8_t> encode(const ExchangeView &);
+bool decode(const std::vector<uint8_t> &, ExchangeRequest &);
+bool decode(const std::vector<uint8_t> &, ExchangeView &);
+
+enum class PingKind : uint8_t { Point, Go, Danger, Attack, Loot, Help, Defend, Wait, Interact };
+
 struct PingSend {
     Vec3 position;
     uint32_t target {0};
+    PingKind kind {PingKind::Point};
 };
 
 /** Host -> client: a marker for every player to draw for a few seconds. */
@@ -1013,6 +1133,7 @@ struct PingMarker {
     uint32_t target {0};
     std::string targetName; // empty for a bare point
     float seconds {0.0f};
+    PingKind kind {PingKind::Point};
 };
 
 /**

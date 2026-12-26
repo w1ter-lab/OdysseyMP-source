@@ -1198,6 +1198,9 @@ std::shared_ptr<Gff> ModuleSnapshotBuilder::writeCreature(
     put(*result, Gff::Field::newShort("MaxHitPoints", creature._maxHitPoints));
     put(*result, Gff::Field::newShort(
         "CurrentHitPoints", creature.serializedCurrentHitPoints()));
+    // A positive permanent pool can encode as zero or less on the base axis.
+    put(*result, Gff::Field::newByte("FBPositiveHP",
+        creature._currentHitPoints > creature._temporaryHitPoints));
     put(*result, Gff::Field::newByte("Dead", creature._dead));
     put(*result, Gff::Field::newShort("ForcePoints", creature._forcePoints));
     // CurrentForce is on the base axis, like CurrentHitPoints; MaxForcePoints

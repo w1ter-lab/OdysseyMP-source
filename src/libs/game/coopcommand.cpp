@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 The reone project contributors */
 
 #include "reone/game/coopcommand.h"
+#include "reone/game/coopstandin.h"
 #include "reone/game/combatbehavior.h"
 #include "reone/game/coopsession.h"
 #include "reone/game/coopcontrol_policy.h"
@@ -184,7 +185,7 @@ net::CommandReject validateCoopCommand(
         return CommandReject::NotControlled;
     }
     const bool independent = game.coop() && game.coop()->freeMode();
-    if (!independent && game.party().controlledNpc() != kNpcPlayer) return CommandReject::Busy;
+    if (!independent && coopStorySpectates(game)) return CommandReject::Busy;
     auto module = game.module();
     // A workbench's own talk on the host is one player's screen, not a scene: the others play on.
     const auto screen = game.currentScreen();

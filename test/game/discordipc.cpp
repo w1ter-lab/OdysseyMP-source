@@ -4,6 +4,7 @@
 #include <boost/json.hpp>
 #include <thread>
 #include "../../src/apps/engine/discordrpc.h"
+#include "../../src/apps/engine/forcebondpresence.h"
 
 namespace {
 bool transfer(HANDLE pipe, void *data, DWORD size, bool write) {
@@ -35,7 +36,7 @@ TEST_P(ForceBondDiscordIPC, retains_cold_start_or_presence_interleaved_invite_an
     HANDLE client = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
     if (client == INVALID_HANDLE_VALUE) { CloseHandle(server); FAIL() << "test pipe connection failed"; }
     discordrpc::AttachPipeForTesting(client);
-    boost::json::value presence, full;
+    boost::json::value presence, full, menu;
     bool serverOk = false;
     std::thread worker([&] {
         ConnectNamedPipe(server, nullptr);
@@ -53,7 +54,7 @@ TEST_P(ForceBondDiscordIPC, retains_cold_start_or_presence_interleaved_invite_an
         if (!coldStart && !send(server, R"({"cmd":"DISPATCH","evt":"ACTIVITY_JOIN","data":{"secret":"forcebond:steam:v1:109775241488624622"}})")) return;
         if (!ack(presence) || !receive(server, full) || !ack(full)) return;
         if (!send(server, R"({"cmd":"DISPATCH","evt":"ACTIVITY_JOIN","data":{"secret":"forcebond:steam:v1:109775241488624622"}})")) return;
-        serverOk = true;
+        serverOk = receive(server, menu) && ack(menu);
     });
     bool published = discordrpc::Publish(L"Force Bond", L"Peragus", 1, 3, 109775241488624622ULL);
     auto invite = discordrpc::TakeInvite();
@@ -64,6 +65,12 @@ TEST_P(ForceBondDiscordIPC, retains_cold_start_or_presence_interleaved_invite_an
         discordrpc::Poll(); idleInvite = discordrpc::TakeInvite();
         if (!idleInvite) Sleep(5);
     }
+    // Even stale Steam data must not expose the old party after leaving play.
+    auto next = reone::forceBondPresence(false, "101per", "101PER", coldStart, 1, 109775241488624622ULL);
+    bool menuPublished = fullPublished && discordrpc::Publish(
+        std::wstring(next.details.begin(), next.details.end()).c_str(),
+        std::wstring(next.state.begin(), next.state.end()).c_str(),
+        next.players, next.capacity, next.lobby);
     discordrpc::Clear();
     CancelSynchronousIo(worker.native_handle()); worker.join(); CloseHandle(server);
     ASSERT_TRUE(serverOk); ASSERT_TRUE(published); ASSERT_TRUE(fullPublished);
@@ -73,6 +80,12 @@ TEST_P(ForceBondDiscordIPC, retains_cold_start_or_presence_interleaved_invite_an
     EXPECT_EQ("forcebond:steam:v1:109775241488624622", activity.at("secrets").at("join"));
     EXPECT_EQ("forcebond-steam-109775241488624622", activity.at("party").at("id"));
     EXPECT_FALSE(full.at("args").at("activity").as_object().contains("secrets"));
+    ASSERT_TRUE(menuPublished);
+    auto &idle = menu.at("args").at("activity").as_object();
+    EXPECT_EQ("Main menu", idle.at("state"));
+    EXPECT_FALSE(idle.contains("party"));
+    EXPECT_FALSE(idle.contains("secrets"));
+    EXPECT_FALSE(idle.contains("instance"));
 }
 INSTANTIATE_TEST_SUITE_P(ColdAndWarmStart, ForceBondDiscordIPC, ::testing::Values(true, false));
 }

@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 The reone project contributors */
 
 #include "reone/game/coopreplication.h"
+#include "reone/game/coopsession.h"
 #include "reone/game/characterpresentation.h"
 #include "reone/game/combatqueue.h"
 
@@ -15,6 +16,7 @@
 #include "reone/game/object/door.h"
 #include "reone/game/object/item.h"
 #include "reone/game/object/placeable.h"
+#include "reone/game/object/trigger.h"
 #include "reone/graphics/animation.h"
 #include "reone/scene/node/model.h"
 
@@ -49,7 +51,12 @@ void syncSlot(Game &game, Creature &creature, int slot, const std::string &want)
     }
     // Resolve and validate the replacement before releasing the old item.
     // Missing UTIs return an empty Item, not a null pointer or an exception.
-    auto item = want.empty() ? nullptr : game.newItemFromBlueprint(boost::to_lower_copy(want));
+    auto ref = boost::to_lower_copy(want);
+    auto *coop = game.coop();
+    // NPC replicas in both modes can wear module-local gear from an earlier
+    // planet. Resolve its appearance without touching the guest inventory.
+    auto item = want.empty() ? nullptr : (coop
+        ? coop->storyItem(ref, -1, std::nullopt, -1) : game.newItemFromBlueprint(ref));
     if (!want.empty() && (!item || !boost::iequals(item->blueprintResRef(), want) ||
         item->isNonEquippable() || !creature.canReplaceEquipment(slot, item, creature))) {
         if (item) game.destroyRuntimeObjectGraph(item);
@@ -90,6 +97,8 @@ static const scene::ModelSceneNode::AnimationChannel *replicatedChannel(const sc
 
 bool CoopReplication::isReplicated(const Object &object) {
     switch (object.type()) {
+    case ObjectType::Trigger:
+        return static_cast<const Trigger &>(object).isTrapTrigger();
     case ObjectType::Creature:
     case ObjectType::Door:
     case ObjectType::Placeable:
@@ -180,6 +189,11 @@ EntityState CoopReplication::capture(const Object &object, const std::string &ke
         s.dead = door.isDead();
         break;
     }
+    case ObjectType::Trigger:
+        // Static trap geometry comes from the module. Only the host rolls
+        // detection. Open denotes spent, selectable denotes discovered.
+        s.open = !static_cast<const Trigger &>(object).isTrap();
+        break;
     case ObjectType::Placeable: {
         auto &placeable = static_cast<const Placeable &>(object);
         if (s.resref.empty()) {
@@ -202,6 +216,13 @@ EntityState CoopReplication::capture(const Object &object, const std::string &ke
 }
 
 void CoopReplication::apply(Game &game, Object &object, const EntityState &state, uint16_t fields) {
+    if (object.type() == ObjectType::Trigger) {
+        auto &trap = static_cast<Trigger &>(object);
+        if ((fields & kFieldOpenLock) && state.open && trap.isTrap()) trap.disableTrap();
+        else if ((fields & kFieldFlags) && (state.flags & kFlagSelectable) && trap.isTrap() && !trap.isTrapDetectedByParty())
+            trap.setTrapDetectedBy(0, true);
+        return;
+    }
     const auto previousModel = modelOf(object);
     const auto *previousAsset = previousModel ? &previousModel->model() : nullptr;
     if (fields & kFieldPosition) {

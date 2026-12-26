@@ -81,7 +81,7 @@ public:
     }
 
     void load() {
-        if (avformat_open_input(&_formatCtx, _path.string().c_str(), nullptr, nullptr) != 0) {
+        if (avformat_open_input(&_formatCtx, _path.u8string().c_str(), nullptr, nullptr) != 0) {
             throw ValidationException("Failed to open BIK file: " + _path.string());
         }
         findStreams();
@@ -121,6 +121,7 @@ private:
 
     AVFormatContext *_formatCtx {nullptr};
     AVCodecContext *_videoCodecCtx {nullptr};
+    int _outputChannels {1};
     AVCodecContext *_audioCodecCtx {nullptr};
     SwsContext *_swsContext {nullptr};
     SwrContext *_swrContext {nullptr};
@@ -194,7 +195,9 @@ private:
     void initResamplingContext() {
 #if (LIBSWRESAMPLE_VERSION_MAJOR > 4) || \
     (LIBSWRESAMPLE_VERSION_MAJOR == 4 && LIBSWRESAMPLE_VERSION_MINOR >= 7)
-        AVChannelLayout outChLayout(AV_CHANNEL_LAYOUT_MONO);
+        _outputChannels = _audioCodecCtx->ch_layout.nb_channels == 2 ? 2 : 1;
+        AVChannelLayout outChLayout {};
+        av_channel_layout_default(&outChLayout, _outputChannels);
         auto &inChLayout = _audioCodecCtx->ch_layout;
         swr_alloc_set_opts2(
             &_swrContext,
@@ -202,13 +205,16 @@ private:
             &inChLayout, _audioCodecCtx->sample_fmt, _audioCodecCtx->sample_rate,
             0, nullptr);
 #else
+        _outputChannels = _audioCodecCtx->channels == 2 ? 2 : 1;
         _swrContext = swr_alloc_set_opts(
             nullptr,
-            AV_CH_LAYOUT_MONO, AV_SAMPLE_FMT_S16, _audioCodecCtx->sample_rate,
+            _outputChannels == 2 ? AV_CH_LAYOUT_STEREO : AV_CH_LAYOUT_MONO, AV_SAMPLE_FMT_S16, _audioCodecCtx->sample_rate,
             _audioCodecCtx->channel_layout, _audioCodecCtx->sample_fmt, _audioCodecCtx->sample_rate,
             0, nullptr);
 #endif
-        swr_init(_swrContext);
+        if (!_swrContext || swr_init(_swrContext) < 0) {
+            throw ValidationException("Unsupported movie audio");
+        }
     }
 
     void loadVideoFrame(int64_t timestamp) {
@@ -274,17 +280,22 @@ private:
             while ((ret = avcodec_receive_frame(_audioCodecCtx, _avFrame)) >= 0) {
                 // Resample frame
                 int numSamples = swr_get_out_samples(_swrContext, _avFrame->nb_samples);
-                int bufSize = av_samples_get_buffer_size(nullptr, 1, numSamples, AV_SAMPLE_FMT_S16, 1);
+                int bufSize = av_samples_get_buffer_size(nullptr, _outputChannels, numSamples, AV_SAMPLE_FMT_S16, 1);
+                if (bufSize <= 0) throw ValidationException("Invalid movie audio buffer size");
                 ByteBuffer samples(bufSize, '\0');
                 uint8_t *samplesPtr = reinterpret_cast<uint8_t *>(&samples[0]);
-                swr_convert(
+                const int written = swr_convert(
                     _swrContext,
                     &samplesPtr, numSamples,
                     const_cast<const uint8_t **>(&_avFrame->extended_data[0]), _avFrame->nb_samples);
 
+                if (written < 0) throw ValidationException("Movie audio conversion failed");
+                if (!written) continue;
+                samples.resize(size_t(written) * _outputChannels * sizeof(int16_t));
+
                 // Save frame
                 AudioClip::Frame frame;
-                frame.format = AudioFormat::Mono16;
+                frame.format = _outputChannels == 2 ? AudioFormat::Stereo16 : AudioFormat::Mono16;
                 frame.sampleRate = _audioCodecCtx->sample_rate;
                 frame.samples = std::move(samples);
                 _audioStream->add(std::move(frame));

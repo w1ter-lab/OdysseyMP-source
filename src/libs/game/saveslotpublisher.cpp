@@ -935,6 +935,26 @@ SaveSlotPublishResult failure(
     return result;
 }
 
+// On Windows a short-lived handle without FILE_SHARE_DELETE can block a
+// directory rename even after the slot was validated. Never replace a target
+// which appeared during the retry, or repeat any part of the save transaction.
+void renameSlotDirectory(const std::filesystem::path &from, const std::filesystem::path &to) {
+#ifdef _WIN32
+    for (unsigned delay = 10;; delay *= 2) {
+        if (MoveFileW(from.c_str(), to.c_str())) return;
+        const DWORD error = GetLastError();
+        if (delay > 80 || (error != ERROR_ACCESS_DENIED &&
+                           error != ERROR_SHARING_VIOLATION && error != ERROR_LOCK_VIOLATION)) {
+            throw std::filesystem::filesystem_error(
+                "rename", from, to, std::error_code(error, std::system_category()));
+        }
+        Sleep(delay);
+    }
+#else
+    std::filesystem::rename(from, to);
+#endif
+}
+
 void removeTree(const std::filesystem::path &path) {
     if (!std::filesystem::exists(path)) {
         return;
@@ -1012,7 +1032,7 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target) {
     } else if (!targetExists && candidateExists && backupExists) {
         // Case B: restore the old target.
         validateSlot(backup);
-        std::filesystem::rename(backup, target.directory);
+        renameSlotDirectory(backup, target.directory);
         removeTree(candidate);
         state = validateSlot(target.directory).state;
         message = "Restored the old target after an interrupted backup rename";
@@ -1025,7 +1045,7 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target) {
         } catch (...) {
             validateSlot(backup);
             removeTree(target.directory);
-            std::filesystem::rename(backup, target.directory);
+            renameSlotDirectory(backup, target.directory);
             state = validateSlot(target.directory).state;
             message = "Rejected an invalid new target and restored the old target";
         }
@@ -1055,7 +1075,7 @@ SaveSlotPublishResult recoverInternal(const SaveSlotDescriptor &target) {
         } catch (...) {
             validateSlot(backup);
             removeTree(target.directory);
-            std::filesystem::rename(backup, target.directory);
+            renameSlotDirectory(backup, target.directory);
             removeTree(candidate);
             state = validateSlot(target.directory).state;
             message = "Restored the old target from a lagging transaction phase";
@@ -1190,7 +1210,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
         }
 
         if (replacingTarget) {
-            std::filesystem::rename(input.target.directory, backupPath);
+            renameSlotDirectory(input.target.directory, backupPath);
             marker.phase = TransactionPhase::OldTargetBackedUp;
             writeMarker(markerFile, marker);
             if (inject(input, SaveSlotPublishCheckpoint::AfterTargetBackup)) {
@@ -1204,7 +1224,7 @@ SaveSlotPublishResult SaveSlotPublisher::publish(
             }
         }
 
-        std::filesystem::rename(candidatePath, input.target.directory);
+        renameSlotDirectory(candidatePath, input.target.directory);
         marker.phase = TransactionPhase::NewTargetPublished;
         writeMarker(markerFile, marker);
         if (inject(input, SaveSlotPublishCheckpoint::CorruptPublishedTarget)) {

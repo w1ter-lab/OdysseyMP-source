@@ -6,13 +6,24 @@
 // coopchat.cpp; this file connects them to the session.
 
 #include "reone/game/coopsession.h"
+#include "reone/game/itembrowser.h"
 
 #include <algorithm>
 #include <cmath>
 
 #include "reone/game/game.h"
+#include "reone/game/itemdescription.h"
+#include "reone/game/equipmentrules.h"
+#include "reone/graphics/texture.h"
 #include "reone/game/gui/hud.h"
 #include "reone/game/object.h"
+#include "reone/game/object/creature.h"
+#include "reone/game/object/item.h"
+#include "reone/game/object/area.h"
+#include "reone/game/object/module.h"
+#include <boost/algorithm/string.hpp>
+#include "reone/resource/strings.h"
+#include "reone/resource/provider/gffs.h"
 #include "reone/system/logutil.h"
 
 using namespace reone::net;
@@ -70,20 +81,21 @@ bool CoopSession::chatSay(const std::string &text, ChatChannel channel) {
     return true;
 }
 
-bool CoopSession::pingAt(const glm::vec3 &point, uint32_t objectId) {
+bool CoopSession::pingAt(const glm::vec3 &point, uint32_t objectId, PingKind kind) {
     if (isHost()) {
         auto object = objectId ? _game.getObjectById(objectId) : nullptr;
         auto verdict = _chatPolicy.checkPing(0, objectId != 0, object != nullptr, chatNow());
         if (verdict != PingVerdict::Ok) {
             return false;
         }
-        hostRelayPing(0, chatName(_config.playerName.empty() ? "Host" : _config.playerName), point, objectId);
+        hostRelayPing(0, chatName(_config.playerName.empty() ? "Host" : _config.playerName), point, objectId, kind);
         return true;
     }
     if (!isClient()) {
         return false;
     }
     PingSend ping;
+    ping.kind = kind;
     ping.position = {point.x, point.y, point.z};
     if (objectId) {
         auto host = _ids.host(objectId);
@@ -137,7 +149,7 @@ void CoopSession::hostHandlePing(HostClient &client, const PingSend &ping) {
         hostNotice(client, NoticeKind::Refusal, pingVerdictText(verdict));
         return;
     }
-    hostRelayPing(client.clientId, chatName(client.name), glm::vec3(ping.position.x, ping.position.y, ping.position.z), ping.target);
+    hostRelayPing(client.clientId, chatName(client.name), glm::vec3(ping.position.x, ping.position.y, ping.position.z), ping.target, ping.kind);
 }
 
 void CoopSession::hostRelayChat(uint32_t sender, const std::string &name, ChatChannel channel, const std::string &text) {
@@ -172,8 +184,9 @@ void CoopSession::hostRelayChat(uint32_t sender, const std::string &name, ChatCh
     ++_chatsRelayed;
 }
 
-void CoopSession::hostRelayPing(uint32_t sender, const std::string &name, const glm::vec3 &point, uint32_t objectId) {
+void CoopSession::hostRelayPing(uint32_t sender, const std::string &name, const glm::vec3 &point, uint32_t objectId, PingKind kind) {
     PingMarker marker;
+    marker.kind = kind;
     marker.sender = sender;
     marker.name = name;
     marker.colour = chatColourFor(sender);
@@ -216,6 +229,9 @@ void CoopSession::chatReceived(const ChatMessage &message) {
 void CoopSession::pingReceived(const PingMarker &marker) {
     _pingBoard.add(marker, chatNow());
 }
+
+#include "coopexchange.inc"
+#include "coopaid.inc"
 
 } // namespace game
 

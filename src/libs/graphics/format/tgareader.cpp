@@ -38,8 +38,7 @@ void TgaReader::load() {
     case TGADataType::RGBA_RLE:
         break;
     default:
-        warn("Unsupported TGA data type: " + std::to_string(static_cast<int>(_dataType)));
-        return;
+        throw ValidationException("Unsupported TGA data type: " + std::to_string(static_cast<int>(_dataType)));
     }
 
     _tga.skipBytes(9);
@@ -53,11 +52,8 @@ void TgaReader::load() {
     }
 
     uint8_t descriptor = _tga.readByte();
-    bool flipY = (descriptor & 0x10) != 0;
-    if (flipY) {
-        throw ValidationException("Vertically flipped images are not supported");
-    }
-
+    // TGA bit 4 selects a right-hand origin and bit 5 a top origin.
+    if (descriptor & 0xc0) throw ValidationException("Interleaved TGA");
     if (width == 0 || height == 0) {
         throw ValidationException("TGA has a zero dimension");
     }
@@ -80,6 +76,30 @@ void TgaReader::load() {
 
     _tga.skipBytes(idLength);
     loadTexture();
+    if (descriptor & 0x30) {
+        const int stride = bpp / 8;
+        auto layers = _texture->layers();
+        for (auto &layer : layers) {
+            auto &bytes = *layer.pixels;
+            if (descriptor & 0x20) {
+                for (int y = 0; y < _height / 2; ++y) {
+                    auto row = bytes.begin() + y * _width * stride;
+                    std::swap_ranges(row, row + _width * stride, bytes.begin() + (_height - 1 - y) * _width * stride);
+                }
+            }
+            if (descriptor & 0x10) {
+                for (int y = 0; y < _height; ++y)
+                    for (int x = 0; x < _width / 2; ++x) {
+                        auto p = bytes.begin() + (y * _width + x) * stride;
+                        std::swap_ranges(p, p + stride, bytes.begin() + (y * _width + _width - 1 - x) * stride);
+                    }
+            }
+        }
+        if (_numLayers > 1 && (descriptor & 0x20)) {
+            std::reverse(layers.begin(), layers.end());
+            _texture->setPixels(_width, _height, _texture->pixelFormat(), std::move(layers));
+        }
+    }
 }
 
 void TgaReader::loadTexture() {

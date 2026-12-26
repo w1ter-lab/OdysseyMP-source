@@ -57,6 +57,11 @@ public:
                    ResourceOwner owner = ResourceOwner::Global,
                    std::optional<ResourceSourceBucket> bucket = std::nullopt) override;
 
+    // Expose ordered mounts for fallback only when no runtime replacement takes precedence.
+    const Resources *textureMounts(const ResourceId &id) const {
+        return _replacements.findResourceReplacement(id) ? nullptr : dynamic_cast<const Resources *>(_backend.get());
+    }
+
     Resource get(const ResourceId &id) override;
     std::optional<Resource> find(const ResourceId &id) override;
     std::optional<Resource> findExcludingOwners(

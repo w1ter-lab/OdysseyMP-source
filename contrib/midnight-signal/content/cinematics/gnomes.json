@@ -78,6 +78,16 @@
       "dy": -1.0,
       "script": "ms_winter",
       "spawn": false
+    },
+    {
+      "tag": "ms_service",
+      "appearance": 572,
+      "x": -1.0,
+      "y": 35.0,
+      "z": 21.4,
+      "dx": 1.0,
+      "dy": 0.0,
+      "script": "ms_winter"
     }
   ],
   "lines": {
@@ -166,8 +176,8 @@
       "Бас…  (1/4)  [Открылся один глаз.]"
     ],
     "gn_high": [
-      "Low, high…  (2/4)  [Both eyes open.]",
-      "Бас, звон…  (2/4)  [Открылись оба глаза.]"
+      "122.5 • Signal fading. Keep turning to scan again.",
+      "122,5 • Сигнал пропадает. Продолжайте поиск."
     ],
     "gn_three": [
       "Low, high, high…  (3/4)  [Biscuit crouches.]",
@@ -354,8 +364,8 @@
       "Ёлочные игрушки"
     ],
     "gn_wait": [
-      "Pilot: Let us land first!",
-      "Пилот: Сначала дайте нам сесть!"
+      "Available after the shuttle lands.",
+      "Доступно после посадки шаттла."
     ],
     "gn_out": [
       "Find R7 by the west light. Stand still and press G to throw snow.",
@@ -507,13 +517,137 @@
     ],
     "gn_retry": [
       "Almost! Score six spins in three rounds. Tap the bench to try again.",
-      "\u0415\u0449\u0451 \u0440\u0430\u0437? \u041d\u0443\u0436\u043d\u043e 6 \u043e\u0447\u043a\u043e\u0432 \u0437\u0430 3 \u0440\u0430\u0443\u043d\u0434\u0430. \u041d\u0430\u0436\u043c\u0438\u0442\u0435 \u043d\u0430 \u0441\u043a\u0430\u043c\u044c\u044e."
+      "Ещё раз? Нужно 6 очков за 3 раунда. Нажмите на скамью."
+    ],
+    "ms_fuse": [
+      "Spare thermal fuse",
+      "Запасной термопредохранитель"
+    ],
+    "ms_tune": [
+      "Frequency dial",
+      "Регулятор частоты"
+    ],
+    "ms_music": [
+      "Music selector",
+      "Музыкальный автомат"
+    ],
+    "ms_present": [
+      "Secret Santa • send a gift",
+      "Тайный Санта • вручить подарок"
+    ],
+    "ms_sculpt": [
+      "Snow droid workshop",
+      "Снеговик-дроид"
+    ],
+    "ms_wear": [
+      "Winter cap • put on or remove",
+      "Зимняя шапка • надеть или снять"
+    ],
+    "ms_toast": [
+      "Raise a toast",
+      "Поднять тост"
+    ],
+    "ms_service": [
+      "Maintenance droid",
+      "Ремонтный дроид"
+    ],
+    "gn_service": [
+      "Droid: Thermal fuses in the heater case. Radio dial by the south pillar.",
+      "Дроид: Предохранители в ящике у обогревателя. Регулятор радио у южной колонны."
+    ],
+    "gn_hat": [
+      "Winter cap • only visible to you. Use again to toggle.",
+      "Зимняя шапка видна только вам. Повторите, чтобы снять или надеть."
+    ],
+    "gn_fuse": [
+      "Spare fuse collected. Fit it at the floor grille.",
+      "Предохранитель у вас. Вставьте его у напольной решётки."
+    ],
+    "gn_burn": [
+      "Blown fuse. Check the case beside the heater.",
+      "Предохранитель перегорел. Запасной в ящике у обогревателя."
+    ],
+    "gn_tune": [
+      "Static. Turn the dial beside the radio until the signal peaks, then use the radio.",
+      "Помехи. Регулятором рядом с радио поймайте максимум сигнала, затем включите радио."
+    ],
+    "gn_weak": [
+      "121.5 • Weak signal. Turn the dial again.",
+      "121,5 • Слабый сигнал. Поверните регулятор ещё раз."
+    ],
+    "gn_strong": [
+      "122.0 • Signal locked. Use the radio now.",
+      "122,0 • Сигнал устойчивый. Включите радио."
+    ],
+    "gn_song_a": [
+      "Now playing • Lantern Nine",
+      "Сейчас играет «Фонарь-9»"
+    ],
+    "gn_song_b": [
+      "Now playing • Window Lights",
+      "Сейчас играет «Огни в окнах»"
+    ],
+    "gn_song_c": [
+      "Now playing • Snowfall in Orbit",
+      "Сейчас играет «Снег на орбите»"
+    ],
+    "gn_quiet": [
+      "Music off.",
+      "Музыка выключена."
+    ],
+    "gn_near": [
+      "Bring a friend to the gift case.",
+      "Подойдите к подаркам вместе с напарником."
+    ],
+    "gn_present": [
+      "Gift delivered. Your friend can open it at this case.",
+      "Подарок доставлен. Друг может открыть его у этого ящика."
+    ],
+    "gn_socks": [
+      "You got two left socks. The courier swears they were a pair.",
+      "Вам подарили два левых носка. Курьер клянётся, что это была пара."
+    ],
+    "gn_receipt": [
+      "A lifetime supply of snow. Collection only.",
+      "Пожизненный запас снега. Самовывоз."
+    ],
+    "gn_ticket": [
+      "One free landing lesson. The pilot refuses to sign it.",
+      "Бесплатный урок посадки. Пилот отказался подписывать сертификат."
+    ],
+    "gn_cheers": [
+      "Pilot: To the people who kept the lights on. Happy New Year!",
+      "Пилот: За тех, кто не дал огням погаснуть. С Новым годом!"
+    ],
+    "gn_star": [
+      "Your ornament is up. Let a friend add the next one.",
+      "Ваша игрушка на ёлке. Теперь очередь друзей."
+    ],
+    "gn_base": [
+      "Snow packed. Add a sensor dome from the same crate.",
+      "Снег утрамбован. Установите купол датчика из того же ящика."
+    ],
+    "gn_dome": [
+      "SN-0W online. Temperature critical. Please do not hug.",
+      "СН-0Г на связи. Температура критическая. Просьба не обнимать."
+    ],
+    "gn_banter": [
+      "Courier: Why is my luggage beeping?  Technician: I taught it to find you.",
+      "Курьер: Почему мой багаж пищит?  Техник: Я научила его искать тебя."
+    ],
+    "gn_banter_b": [
+      "Pilot: Who parked a droid in the galley?  Courier: That is our chef.",
+      "Пилот: Кто припарковал дроида на кухне?  Курьер: Это наш повар."
+    ],
+    "gn_faint": [
+      "Radio: ...keep those lights... [The receiver is unplugged.]",
+      "Радио: ...не гасите огни... [Приёмник отключён.]"
     ]
   },
   "winter": [
     {
       "tag": "ms_back",
-      "appearance": 152,
+      "appearance": 189,
       "x": 369,
       "y": 25,
       "z": 18.11,
@@ -522,7 +656,7 @@
     },
     {
       "tag": "ms_watch",
-      "appearance": 152,
+      "appearance": 189,
       "x": 358,
       "y": 25,
       "z": 18.11,
@@ -558,7 +692,7 @@
     },
     {
       "tag": "ms_race",
-      "appearance": 152,
+      "appearance": 39,
       "x": 4.7,
       "y": 66.1,
       "z": 21.4,
@@ -573,6 +707,71 @@
       "z": 21.4,
       "bearing": 0.0,
       "script": "ms_winter"
+    },
+    {
+      "tag": "ms_fuse",
+      "appearance": 39,
+      "x": 4.35,
+      "y": 39.58,
+      "z": 21.4,
+      "bearing": -1.6,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_tune",
+      "appearance": 154,
+      "x": 3.98,
+      "y": 30.42,
+      "z": 21.8,
+      "bearing": 0,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_music",
+      "appearance": 53,
+      "x": -5.94,
+      "y": 73.64,
+      "z": 21.4,
+      "bearing": 1.22,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_present",
+      "appearance": 39,
+      "x": 2.1,
+      "y": 75.66,
+      "z": 21.4,
+      "bearing": -0.52,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_sculpt",
+      "appearance": 72,
+      "x": 365,
+      "y": 27.5,
+      "z": 18.11,
+      "bearing": 0.2,
+      "script": "ms_winter"
+    },
+    {
+      "tag": "ms_wear",
+      "appearance": 39,
+      "x": -2.14,
+      "y": 75.45,
+      "z": 21.4,
+      "bearing": 0,
+      "script": "ms_winter",
+      "spawn": false
+    },
+    {
+      "tag": "ms_toast",
+      "appearance": 188,
+      "x": 3.64,
+      "y": 75.59,
+      "z": 21.4,
+      "bearing": -0.47,
+      "script": "ms_winter",
+      "mount_height": 0.894
     }
   ]
 }

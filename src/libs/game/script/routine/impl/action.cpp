@@ -64,6 +64,8 @@
 #include "reone/game/action/wait.h"
 #include "reone/game/d20/spells.h"
 #include "reone/game/game.h"
+#include "reone/game/object/module.h"
+#include "reone/script/executioncontext.h"
 #include "reone/game/script/routine/argutil.h"
 #include "reone/game/script/routine/context.h"
 #include "reone/game/script/routines.h"
@@ -395,6 +397,59 @@ static Variable ActionStartConversation(const std::vector<Variable> &args, const
     auto dontClearAllActions = static_cast<bool>(bDontClearAllActions);
 
     // Execute
+    // The cache panel's OnUsed only asks its own computer to start deton2.
+    // The user has already approached it. Present that request on use rather
+    // than relying on a later update of the static panel's action queue.
+    // Keep the original DLG in charge of all eligibility and quest changes.
+    if (caller->tag() == "p_detonator_2" && dialogResRef.empty() &&
+        caller->conversation() == "deton2" && ctx.execution.findArg(script::ArgKind::LastUsedBy) &&
+        ctx.game.module() && ctx.game.module()->name() == "402dxn" &&
+        !ctx.game.isConversationActive() && !ctx.game.globalFade().heldForDialog() &&
+        !ctx.game.globalFade().dialogPending()) {
+        ctx.game.startDialog(caller, caller->conversation());
+        return Variable::ofNull();
+    }
+    // k_907_enter stages Kreia at sp_kreia2 while the PC is off set.
+    // Walking to the PC strands her across the chasm under SetFadeUntilScript.
+    if (dialogResRef == "krecut1" && caller->tag() == "kreiaevil" &&
+        ctx.game.module() && ctx.game.module()->name() == "907mal" &&
+        ctx.game.getGlobalNumber("907MAL_CUTSCENE") == 2) {
+        ignoreStartRange = true;
+    }
+    // Older Dxun saves may already have many barracks patrols queued.
+    // Once staged at the shuttle, Mandalore must not walk back to camp.
+    if (dialogResRef == "mand_cs1" && caller->tag() == "g_mandalore" &&
+        ctx.game.module() && ctx.game.module()->name() == "403dxn" &&
+        ctx.game.getGlobalNumber("403DXN_Price_Passage") == 50) {
+        caller->clearAllActions();
+    }
+    // k_262_enter stages Atris with Kreia in the sealed chamber while the
+    // PC is at the Hawk. Run the cutaway from the active PC, keeping Kreia
+    // as the default dialogue owner. Neither actor should cross the academy.
+    if (dialogResRef.empty() && caller->tag() == "kreiaevil" && caller->conversation() == "kreatris" &&
+        oObjectToConverse && oObjectToConverse == ctx.game.party().player() &&
+        ctx.game.module() && ctx.game.module()->name() == "262tel" &&
+        ctx.game.getGlobalNumber("000_Jedi_Found") == 4) {
+        std::swap(caller, oObjectToConverse);
+        ignoreStartRange = true;
+    }
+    // a_end_game(13) sends Kreia across the palace to Tobin. Her party
+    // follow AI can discard the subsequent dialogue during the handoff.
+    // Carry the scripted request on the PC without walking either actor.
+    // k_traya2_ud clears Atris's combat actions after each duel and stages
+    // the PC elsewhere. The guest can also end the second duel at range.
+    if (oObjectToConverse && ctx.game.module() &&
+        // Zuka contacts the PC by radio from the boarding point, beyond
+        // the active area. He must not walk across the ship to each bomb.
+        ((dialogResRef == "851dem" && caller->tag() == "zuka" && ctx.game.module()->name() == "851nih" &&
+          oObjectToConverse == ctx.game.party().player()) ||
+         (dialogResRef == "506kreia" && caller->tag() == "kreia" && ctx.game.module()->name() == "506ond") ||
+         ((dialogResRef == "atrend2" || dialogResRef == "atrruncs") &&
+          caller->tag() == "atris" && ctx.game.module()->name() == "262tel" &&
+          oObjectToConverse == ctx.game.party().player()))) {
+        std::swap(caller, oObjectToConverse);
+        ignoreStartRange = true;
+    }
     auto action = ctx.game.newAction<StartConversationAction>(
         std::move(oObjectToConverse),
         dialogResRef,
@@ -420,7 +475,16 @@ static Variable ActionPauseConversation(const std::vector<Variable> &args, const
 static Variable ActionResumeConversation(const std::vector<Variable> &args, const RoutineContext &ctx) {
     // Execute
     auto action = ctx.game.newAction<ResumeConversationAction>();
-    getCaller(ctx)->addAction(std::move(action));
+    auto caller = getCaller(ctx);
+    // 106DROID: a_shlddroids schedules this after three seconds on the
+    // speaker itself. Its shield combat action can wait for dialogue to
+    // finish, so the timed resume must not queue behind that action.
+    if (caller->tag() == "106droid1" && ctx.game.isConversationActive() &&
+        ctx.game.lastConversation() == "106droid" && ctx.game.conversationOwner() == caller) {
+        caller->addActionOnTop(std::move(action));
+    } else {
+        caller->addAction(std::move(action));
+    }
     return Variable::ofNull();
 }
 

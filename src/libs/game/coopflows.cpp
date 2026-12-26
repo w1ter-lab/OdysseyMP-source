@@ -4,6 +4,7 @@
 // ready check, pause, and enemy scaling. The host decides every one of them;
 // a client only shows what the host sends and asks.
 
+
 #include "reone/game/achievements.h"
 #include "reone/game/coopsession.h"
 
@@ -142,7 +143,7 @@ CommandReject CoopSession::hostSessionCommand(HostClient &client, const Command 
     }
     switch (command.type) {
     case CommandType::Ready:
-        if (!_ready.active()) {
+        if (!_ready.active() || (command.target && command.target!=_ready.id())) {
             return CommandReject::NoReadyCheck;
         }
         if (command.param != 0 && command.param != 1) {
@@ -153,9 +154,21 @@ CommandReject CoopSession::hostSessionCommand(HostClient &client, const Command 
         return CommandReject::None;
 
     case CommandType::Pause: {
-        // OdysseyMP: the host owns the simulation clock. Enforce this on
-        // receipt too, so a guest cannot bypass the input/UI restriction.
-        return CommandReject::PauseDisabled;
+        if (!hasLobbyRules() || _game.currentScreen()!=Game::Screen::InGame || _game._movie ||
+            (command.param!=0 && command.param!=1)) return CommandReject::PauseDisabled;
+        if (command.param==1) {
+            if (!lobbyGuestPause() || _game.isPaused()) return CommandReject::PauseDisabled;
+            if (!_pauseCooldown.mayPause(client.clientId,hostNow())) return CommandReject::PauseCooldown;
+            _pauseCooldown.recordPause(client.clientId,hostNow());
+            _pausedBy=client.name;
+        } else if (!_guestPaused || !_game.isPaused() || _pausedBy!=client.name) {
+            return CommandReject::PauseDisabled;
+        }
+        _guestPaused=command.param==1;
+        _game.setPaused(_guestPaused);
+        _lastPaused=_guestPaused;
+        info("Lobby guest pause "+std::to_string(command.param));
+        return CommandReject::None;
     }
 
     case CommandType::TakeItem: {
@@ -211,7 +224,9 @@ CommandReject CoopSession::hostSessionCommand(HostClient &client, const Command 
         if (placeable) {
             placeable->runOnInvDisturbed(actor->id(), InventoryDisturbType::Removed, script::kObjectInvalid);
         }
-        info("Co-op: " + client.name + " took " + std::to_string(taken) + " item(s) from " + container->tag());
+        hostSyncGuest(client, true);
+    hostSendGuestInventory(client);
+    info("Co-op: " + client.name + " took " + std::to_string(taken) + " item(s) from " + container->tag());
         return CommandReject::None;
     }
 
@@ -408,6 +423,12 @@ std::string CoopSession::lootModule() const {
     return module ? boost::to_lower_copy(module->name()) : std::string();
 }
 
+// Both stock TSL resource templates are flagged Plot, but unlike story
+// items their stacks belong to the looter's crafting balance.
+static bool craftingLoot(const std::string &resref) {
+    return resref == "compont_00001" || resref == "chem_00001";
+}
+
 void CoopSession::hostCaptureLoot(const Object &container) {
     if (_lootBaseline.count(container.id())) {
         return;
@@ -424,7 +445,7 @@ void CoopSession::hostCaptureLoot(const Object &container) {
             entry.resref = stored.resref;
             entry.tag = stored.tag;
             entry.stack = stored.stack;
-            entry.plot = stored.plot;
+            entry.plot = stored.plot && !(_game.isTSL() && craftingLoot(entry.resref));
             entry.credits = stored.credits;
             if (entry.plot) {
                 for (const auto &item : container.items()) {
@@ -448,7 +469,7 @@ void CoopSession::hostCaptureLoot(const Object &container) {
         entry.resref = boost::to_lower_copy(item->blueprintResRef());
         entry.tag = item->tag().substr(0, kMaxStringBytes);
         entry.stack = static_cast<uint16_t>(std::clamp(item->stackSize(), 1, 65535));
-        entry.plot = item->plotFlag();
+        entry.plot = item->plotFlag() && !(_game.isTSL() && craftingLoot(entry.resref));
         entry.credits = item->isCredits();
         entries.push_back(std::move(entry));
     }
@@ -511,7 +532,13 @@ CommandReject CoopSession::hostGuestTake(HostClient &client, Object &container, 
                 continue;
             }
             const auto &entry = entries[index];
-            if (entry.credits) {
+            if (_game.isTSL() && craftingLoot(entry.resref)) {
+                if (record == _guests.end()) continue;
+                auto &guest = record->second;
+                auto &balance = entry.resref == "chem_00001" ? guest.chemicals : guest.components;
+                if (balance > INT32_MAX - entry.stack) continue;
+                balance += entry.stack;
+            } else if (entry.credits) {
                 if (record != _guests.end()) {
                     record->second.credits = std::min<int32_t>(record->second.credits + entry.stack, 10000000);
                 }
@@ -556,6 +583,49 @@ static bool readyGuestBusy(const Client &client, uint32_t generation) {
            client.pazaakPlaying;
 }
 
+static bool travelRussian() {
+    const auto *language=std::getenv("FORCEBOND_GAME_LANGUAGE");
+    return language && std::string(language)=="ru";
+}
+
+std::vector<std::pair<std::string,std::string>> CoopSession::travelRows(bool ru) const {
+    std::vector<std::pair<std::string,std::string>> rows;
+    if (!travelCheckActive()) return rows;
+    rows.emplace_back(ru?"Готовность группы":"Party readiness",
+        std::to_string(_ready.secondsLeft(hostNow()))+(ru?" с":" s"));
+    for (const auto &p:_ready.players()) {
+        std::string state=p.answer==ReadyAnswer::Ready?(ru?"Готов":"Ready"):(ru?"Ждём ответ":"Waiting");
+        if (p.busy) {
+            state=ru?"Занят":"Busy";
+            Activity activity=localMenuActivity();
+            if (p.key) {
+                activity=Activity::Idle;
+                for (const auto &[connection,c]:_clients) if (c.clientId==p.key) {
+                    if (c.storeOpen) activity=Activity::Trading;
+                    else if (c.benchOpen) activity=Activity::Workbench;
+                    else if (c.terminalControl) activity=Activity::Terminal;
+                    else if (c.pazaakPlaying) state=ru?"Пазаак":"Pazaak";
+                    else if (c.viewing) state=ru?"Контейнер":"Looting";
+                    else if (c.loadedGeneration!=_generation) state=ru?"Загрузка":"Loading";
+                    else if (auto m=_guestMenus.find(p.key);m!=_guestMenus.end()) activity=m->second;
+                    break;
+                }
+            }
+            switch (activity) {
+            case Activity::Inventory: state=ru?"Инвентарь":"Inventory"; break;
+            case Activity::Equipment: state=ru?"Экипировка":"Equipment"; break;
+            case Activity::LevelUp: state=ru?"Повышение уровня":"Level up"; break;
+            case Activity::Trading: state=ru?"Торговля":"Trading"; break;
+            case Activity::Workbench: state=ru?"Верстак":"Workbench"; break;
+            case Activity::Terminal: state=ru?"Терминал":"Terminal"; break;
+            default: break;
+            }
+        }
+        rows.emplace_back(p.name.empty()?(ru?"Хост":"Host"):p.name,state);
+    }
+    return rows;
+}
+
 std::vector<CoopReadyCheck::Player> CoopSession::hostReadyPlayers() const {
     std::vector<CoopReadyCheck::Player> players;
     CoopReadyCheck::Player host;
@@ -571,7 +641,9 @@ std::vector<CoopReadyCheck::Player> CoopSession::hostReadyPlayers() const {
             CoopReadyCheck::Player player;
             player.key = client.clientId;
             player.name = client.name;
-            player.busy = readyGuestBusy(client, _generation);
+            auto menu=_guestMenus.find(client.clientId);
+            player.busy = readyGuestBusy(client, _generation) || (hasLobbyRules() &&
+                (client.viewing || (menu!=_guestMenus.end() && menu->second!=Activity::Idle)));
             players.push_back(player);
         }
     }
@@ -579,7 +651,7 @@ std::vector<CoopReadyCheck::Player> CoopSession::hostReadyPlayers() const {
 }
 
 bool CoopSession::interceptTransition(const std::string &module, const std::string &entry, uint32_t clickTrigger, uint32_t triggerer) {
-    if (!isHost() || _config.hostOnlyTransitions || module.empty()) {
+    if (!isHost() || (_config.hostOnlyTransitions && !hasLobbyRules()) || module.empty()) {
         return false;
     }
     bool anyClient = std::any_of(_clients.begin(), _clients.end(), [](const auto &entry) {
@@ -595,8 +667,10 @@ bool CoopSession::interceptTransition(const std::string &module, const std::stri
             break;
         }
     }
+    if (_config.hostOnlyTransitions && initiator) return true;
     if (_ready.active()) {
-        // Using an exit again answers the running check.
+        if (_pendingExit.module!=module || _pendingExit.entry!=entry) return true;
+        // Using the same exit again answers the running check.
         _ready.answer(initiator, true);
         return true;
     }
@@ -611,7 +685,7 @@ bool CoopSession::interceptTransition(const std::string &module, const std::stri
 
 void CoopSession::hostStartReadyCheck(uint32_t initiator, const PendingExit &exit) {
     if (_ready.active()) {
-        _ready.answer(initiator, true);
+        if (_pendingExit.module==exit.module && _pendingExit.entry==exit.entry) _ready.answer(initiator, true);
         return;
     }
     _pendingExit = exit;
@@ -655,11 +729,11 @@ void CoopSession::hostPromptReady() {
         return;
     }
     uint32_t id = _ready.id();
+    bool ru=travelRussian();
     _game._confirmPopup->showChoices(
-        _ready.initiatorName() + " wants to leave for " + _ready.destination() + ". Ready?",
-        {{"Ready", [this, id]() { if (_ready.active() && _ready.id() == id) { _ready.answer(0, true); } }},
-         {"Not ready", [this, id]() { if (_ready.active() && _ready.id() == id) { _ready.answer(0, false); } }},
-         {"Go now", [this, id]() { if (_ready.active() && _ready.id() == id) { _ready.force(); } }}});
+        _ready.initiatorName() + (ru?" предлагает покинуть локацию. Готовы?":" wants to leave this area. Ready?"),
+        {{ru?"Готов":"Ready", [this,id]{if (_ready.active() && _ready.id()==id) _ready.answer(0,true);}},
+         {ru?"Не готов":"Not ready", [this,id]{if (_ready.active() && _ready.id()==id) _ready.answer(0,false);}}});
     _readyPromptSerial = _game._confirmPopup->serial();
 }
 
@@ -668,14 +742,9 @@ void CoopSession::hostUpdateReadyCheck() {
         return;
     }
     if (_ready.active()) {
-        _ready.setBusy(0, _game.currentScreen() != Game::Screen::InGame);
-        for (const auto &[connection, client] : _clients) {
-            if (client.welcomed) {
-                _ready.setBusy(client.clientId, readyGuestBusy(client, _generation));
-            }
-        }
+        for (const auto &player:hostReadyPlayers()) _ready.setBusy(player.key,player.busy);
         hostPromptReady();
-        auto outcome = _ready.evaluate(hostNow());
+        auto outcome = hasLobbyRules() ? _ready.evaluateGroup(hostNow()) : _ready.evaluate(hostNow());
         if (outcome == CoopReadyCheck::Outcome::Pending) {
             for (auto &[connection, client] : _clients) {
                 if (client.welcomed) {
@@ -699,7 +768,8 @@ void CoopSession::hostUpdateReadyCheck() {
     _readyPromptSerial = 0;
     if (!passed) {
         info("Co-op: ready check " + std::to_string(_ready.id()) + " cancelled: not enough players ready");
-        bark("Not everyone is ready to leave", 4.0f);
+        _pendingExit={};
+        bark(travelRussian()?"Переход отменён":"Travel cancelled", 4.0f);
         return;
     }
     info("Co-op: ready check " + std::to_string(_ready.id()) + " passed; the party moves to " + _pendingExit.module);
@@ -772,8 +842,8 @@ bool CoopSession::answerReady(bool ready) {
     if (_clientReady.state != ReadyState::Active) {
         return false;
     }
-    _clientReadyAnswered = true;
-    return submitRequest(CommandType::Ready, 0, ready ? 1 : 0) != 0;
+    _clientReadyAnswered = submitRequest(CommandType::Ready, _clientReady.id, ready ? 1 : 0) != 0;
+    return _clientReadyAnswered;
 }
 
 bool CoopSession::forceTransition() {
@@ -788,6 +858,10 @@ bool CoopSession::forceTransition() {
 
 bool CoopSession::handlePauseKey() {
     if (isClient()) {
+        if (hasLobbyRules() && (lobbyGuestPause() || (_world.paused && _world.pausedBy==_config.playerName))) {
+            submitRequest(CommandType::Pause,0,_world.paused?0:1);
+            return true;
+        }
         showNotice(NoticeKind::Refusal, "Only the host can pause or resume the game");
         return true;
     }
@@ -798,6 +872,7 @@ bool CoopSession::handlePauseKey() {
         bark("Pause is off in this session", 3.0f);
         return true;
     }
+    _guestPaused=false;
     bool pause = !_game.isPaused();
     if (pause) {
         _pausedBy = _config.playerName;
@@ -810,6 +885,7 @@ bool CoopSession::handlePauseKey() {
 void CoopSession::hostUpdatePause() {
     bool paused = _game.isPaused();
     if (paused != _lastPaused) {
+        _guestPaused=false;
         // Paused or resumed by a script (SetPause) or the single-player key.
         if (paused) {
             _pausedBy = _config.playerName;
@@ -994,16 +1070,13 @@ void CoopSession::clientHandleReady(const ReadyCheck &check) {
     }
     switch (check.state) {
     case ReadyState::Active:
-        if (fresh) {
-            showNotice(NoticeKind::Info, check.initiator + " wants to leave for " + check.destination);
-        }
         clientPromptReady();
         break;
     case ReadyState::Passed:
-        showNotice(NoticeKind::Info, "The party moves to " + check.destination);
+        // The area transition itself provides feedback.
         break;
     case ReadyState::Cancelled:
-        showNotice(NoticeKind::Info, "Not everyone is ready to leave");
+        showNotice(NoticeKind::Info, travelRussian()?"Переход отменён":"Travel cancelled");
         break;
     default:
         break;
@@ -1026,16 +1099,29 @@ void CoopSession::clientPromptReady() {
     }
     _clientReadyPrompted = _clientReady.id;
     uint32_t id = _clientReady.id;
-    _game._confirmPopup->showConfirm(
-        _clientReady.initiator + " wants to leave for " + _clientReady.destination + ". Ready?",
-        [this, id]() { if (_clientReady.id == id) { answerReady(true); } },
-        [this, id]() { if (_clientReady.id == id) { answerReady(false); } });
+    bool ru=travelRussian();
+    _game._confirmPopup->showChoices(
+        _clientReady.initiator + (ru?" предлагает покинуть локацию. Готовы?":" wants to leave this area. Ready?"),
+        {{ru?"Готов":"Ready", [this,id]{if (_clientReady.id==id) answerReady(true);}},
+         {ru?"Не готов":"Not ready", [this,id]{if (_clientReady.id==id) answerReady(false);}}});
     _readyPromptSerial = _game._confirmPopup->serial();
 }
 
 void CoopSession::clientHandleNotice(const Notice &notice) {
+    if (_config.midnightSignal && isClient() && notice.kind==NoticeKind::Info && notice.text.rfind("FB_SHOW_",0)==0) {
+        _game.setGlobalBoolean(notice.text,true);
+        return;
+    }
+    if (_config.midnightSignal && notice.kind==NoticeKind::Info && notice.text.rfind("MSCUE ",0)==0) {
+        std::istringstream input(notice.text.substr(6));
+        uint32_t source=0;
+        int ref=0;
+        if (input >> source >> ref && (ref & 0x7fff0000)==0x10000000)
+            _game.midnightCue(source,0,ref);
+        return;
+    }
     if (notice.kind == NoticeKind::Info && _config.midnightSignal &&
-        notice.text.size()==21 && notice.text.compare(0,7,"MSTASK:")==0 &&
+        (notice.text.size()==21 || notice.text.size()==25 || notice.text.size()==31) && notice.text.compare(0,7,"MSTASK:")==0 &&
         notice.text.find_first_not_of("0123456789",7)==std::string::npos) {
         _midnightTask = notice.text.substr(7);
         return;
@@ -1058,6 +1144,20 @@ void CoopSession::clientHandleNotice(const Notice &notice) {
             _guest = {};
             info("Co-op: creating a new Story guest for the host's campaign");
             if (!_game._options.graphics.headless) clientOpenGuestCreation();
+        }
+        return;
+    }
+    if (notice.kind == NoticeKind::RoomLoop) {
+        std::istringstream input(notice.text);
+        uint32_t generation, ms;
+        int animation;
+        std::string room, extra;
+        if ((input >> generation >> animation >> ms >> room) && !(input >> extra) &&
+            _moduleLoaded && generation == _loadedGeneration && generation == _module.generation &&
+            animation >= -1 && ms <= 86400000 && _game.module() && _game.module()->area()) {
+            if (_game.module()->area()->playRoomAnimation(room, animation, ms / 1000.0f)) {
+                info("Co-op: applied room animation " + notice.text);
+            }
         }
         return;
     }
@@ -1117,7 +1217,8 @@ void CoopSession::clientShowRejection(const CommandResult &result) {
                               : "Only the host may trade here");
         break;
     case CommandReject::PauseDisabled:
-        showNotice(NoticeKind::Refusal, "Only the host can pause or resume the game");
+        showNotice(NoticeKind::Refusal, lobbyGuestPause() ? "You can only resume your own pause" :
+            "Only the host can pause or resume the game");
         break;
     case CommandReject::PauseCooldown:
         showNotice(NoticeKind::Refusal, "Wait a moment before pausing again");

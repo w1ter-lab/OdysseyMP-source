@@ -33,6 +33,7 @@
 #include "reone/game/object/creature.h"
 #include "reone/game/object/item.h"
 #include "reone/game/object/placeable.h"
+#include "reone/game/object/trigger.h"
 #include "reone/game/object/store.h"
 #include "reone/game/object/waypoint.h"
 #include "reone/game/party.h"
@@ -242,12 +243,21 @@ TEST_F(ForkPorts, change_to_standard_faction_refuses_player_characters_and_bad_i
     call("ChangeToStandardFaction", {Variable::ofObject(pc->id()), Variable::ofInt(static_cast<int>(Faction::Hostile1))});
     EXPECT_EQ(Faction::Player, pc->faction());
 
-    // A faction out of range or a non-creature is ignored, not an error.
+    // A faction out of range or an ordinary placeable is ignored.
     EXPECT_NO_THROW(call("ChangeToStandardFaction", {Variable::ofObject(npc->id()), Variable::ofInt(9999)}));
     EXPECT_EQ(Faction::Hostile1, npc->faction());
     auto placeable = _game->newPlaceable();
     _area->add(placeable);
     EXPECT_NO_THROW(call("ChangeToStandardFaction", {Variable::ofObject(placeable->id()), Variable::ofInt(1)}));
+}
+
+TEST_F(ForkPorts, minefield_shutdown_changes_trap_faction_without_destroying_it) {
+    auto mine = _game->newTrigger();
+    mine->configureMine(6, glm::vec3(0.f), Faction::Hostile1, kObjectInvalid, 10, 10);
+    _area->add(mine);
+    call("ChangeToStandardFaction", {Variable::ofObject(mine->id()), Variable::ofInt(static_cast<int>(Faction::Neutral))});
+    EXPECT_EQ(Faction::Neutral, mine->faction());
+    EXPECT_TRUE(mine->isTrap());
 }
 
 TEST_F(ForkPorts, get_last_attack_action_is_minus_one_before_any_round_and_zero_for_a_non_creature) {

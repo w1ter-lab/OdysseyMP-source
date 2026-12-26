@@ -20,6 +20,9 @@
 #include "reone/game/action/playanimation.h"
 #include "reone/game/action/docommand.h"
 #include "reone/game/action/followleader.h"
+#include "reone/game/action/followowner.h"
+#include "reone/game/action/castspellatobject.h"
+#include "reone/game/d20/spell.h"
 #include "reone/game/action/movetolocation.h"
 #include "reone/game/action/movetoobject.h"
 #include "reone/game/action/resumeconversation.h"
@@ -637,6 +640,23 @@ TEST_F(SnapshotFixture, writes_and_reopens_complete_deterministic_module_state) 
     archive.load();
     EXPECT_EQ(archive.signature(), "MOD V1.0");
     EXPECT_EQ(archive.keys().size(), 3);
+}
+
+TEST_F(SnapshotFixture, retains_encounter_faction_from_blueprint_without_a_save_shadow) {
+    auto blueprint = Gff::Builder()
+                         .type(7)
+                         .field(Gff::Field::newDword("Faction", 1u))
+                         .build();
+    auto encounter = game.newEncounter();
+    encounter->deserialize(*blueprint, SerializedIdentityContext::templateResource("raid"));
+    TestGameModule::addSnapshotObject(*area, encounter);
+
+    auto result = ModuleSnapshotBuilder(game, "module003").build();
+    ASSERT_TRUE(result) << result.message;
+    auto git = readGff(result.snapshot->gitBytes);
+    auto saved = recordById(*git, "Encounter List", encounter->id());
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(saved->getUint("Faction", 0u), 1u);
 }
 
 TEST_F(SnapshotFixture, rewrites_perception_shadow_ids_from_detached_namespace) {
@@ -1699,6 +1719,21 @@ TEST_F(SnapshotFixture, deleted_reference_targets_are_written_as_retail_invalid)
     ASSERT_EQ(effects.size(), 1);
     EXPECT_EQ(effects.front()->getUint("CreatorId"), kSavedRuntimeInvalidObjectId);
     EXPECT_TRUE(saved.snapshot->git->getList("Door List").empty());
+}
+
+TEST_F(SnapshotFixture, companion_approach_and_puppet_follow_do_not_block_snapshots) {
+    auto actor = game.newCreature();
+    auto ally = game.newCreature();
+    auto medpac = game.newItem();
+    auto cast = game.newAction<CastSpellAtObjectAction>(
+        std::make_shared<Spell>(), ally, std::optional<std::shared_ptr<Item>>(medpac));
+    EXPECT_FALSE(cast->isEphemeral());
+    cast->setImpactCaller(ally);
+    actor->addAction(cast);
+    actor->addAction(game.newAction<FollowOwnerAction>(2.0f));
+    ASSERT_EQ(2u, actor->actions().size());
+    EXPECT_TRUE(actor->saveActionSnapshot(false).empty());
+    EXPECT_EQ(2u, actor->actions().size());
 }
 
 TEST_F(SnapshotFixture, transition_drops_an_npc_action_with_no_save_form) {

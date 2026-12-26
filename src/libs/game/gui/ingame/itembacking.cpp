@@ -26,10 +26,26 @@
 #include "reone/game/party.h"
 #include "reone/game/runtimeref.h"
 #include "reone/resource/2da.h"
+#include "reone/resource/gff.h"
+#include "reone/resource/provider/gffs.h"
+#include "reone/resource/strings.h"
 #include "reone/resource/provider/2das.h"
 
 using namespace reone::resource;
 namespace reone::game {
+// Some saved instances have no display name. Resolve the original template
+// without writing anything back to the instance or the campaign save.
+std::string Item::menuName() const {
+    if (!localizedName().empty()) return localizedName();
+    if (!blueprintResRef().empty()) {
+        auto uti=_services.resource.gffs.get(blueprintResRef(), ResType::Uti);
+        LocString name;
+        if (uti && uti->readLocString(name,"LocalizedName",_services.resource.strings) && !name.str().empty())
+            return name.str();
+    }
+    auto lang=std::getenv("FORCEBOND_GAME_LANGUAGE");
+    return lang && std::string_view(lang)=="ru" ? "Без названия" : "Unnamed item";
+}
 namespace {
 static bool isInventoryListedEquipmentSlot(int slot) {
     switch (slot) {
@@ -388,7 +404,7 @@ private:
         MenuItemView view;
         view.handle = _nextHandle++;
         _items.emplace(view.handle, BoundItem {RuntimeObjectRef<Item>(item), item->stackSize()});
-        view.name = item->localizedName();
+        view.name = item->menuName();
         view.description = joinItemDescriptionLines(buildItemDescriptionLines(*item, _services));
         view.icon = item->icon();
         view.stackSize = item->stackSize();

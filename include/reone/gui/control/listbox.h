@@ -139,6 +139,12 @@ public:
     /** The area the rows occupy, inside the frame. Control-space. */
     Extent itemsViewport() const;
     int visibleItemCount() const;
+    bool rowsFitIndividually() const {
+        const auto height = getInnerHeight();
+        for (const auto &item : _items)
+            if (getItemPitch(item) >= height + 0.5f) return false;
+        return true;
+    }
     /** Control-space rectangle of the n-th currently visible row. */
     Extent visibleItemExtent(int index) const;
     /** Row density relative to the authored layout. */

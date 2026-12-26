@@ -46,6 +46,7 @@
 #include "reone/game/creaturestates.h"
 #include "reone/game/traps.h"
 #include "reone/game/types.h"
+#include "reone/graphics/animation.h"
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/mesh.h"
 #include "reone/graphics/meshregistry.h"
@@ -643,7 +644,23 @@ void Area::updateCombatMusic(float dt) {
     }
 }
 
-bool Area::playRoomAnimation(const std::string &roomName, int animation) {
+static std::string roomClip(int animation) {
+    return str(boost::format("scriptloop%02d") % animation);
+}
+
+float Area::roomLoopPhase(const std::string &room) const {
+    auto loop = _roomScriptLoops.find(room);
+    if (loop == _roomScriptLoops.end() || loop->second.animation < 0) return 0.0f;
+    for (const auto &[name, candidate] : _rooms) {
+        if (boost::to_lower_copy(name) != room || !candidate || !candidate->model()) continue;
+        for (const auto &channel : candidate->model()->animationChannels()) {
+            if (channel.anim && channel.anim->name() == roomClip(loop->second.animation)) return channel.time;
+        }
+    }
+    return 0.0f;
+}
+
+bool Area::playRoomAnimation(const std::string &roomName, int animation, float phase) {
     std::string wanted(boost::to_lower_copy(roomName));
     std::shared_ptr<Room> room;
     for (const auto &[name, candidate] : _rooms) {
@@ -652,21 +669,23 @@ bool Area::playRoomAnimation(const std::string &roomName, int animation) {
             break;
         }
     }
-    if (!room || !room->model() || animation < 0) {
+    if (!room || !room->model() || animation < -1) {
         return false;
     }
     auto &model = *room->model();
     auto previous = _roomScriptLoops.find(wanted);
     if (previous != _roomScriptLoops.end()) {
-        model.removeAnimation(previous->second);
-        _roomScriptLoops.erase(previous);
+        if (previous->second.animation >= 0) model.removeAnimation(roomClip(previous->second.animation));
+        previous->second = {-1, ++_roomLoopRevision}; // replicate removal even for missing replacements
     }
-    std::string animName(str(boost::format("scriptloop%02d") % animation));
+    if (animation == -1) return true;
+    const auto animName = roomClip(animation);
     if (!model.model().getAnimation(animName)) {
         return false;
     }
     model.playAnimation(animName, nullptr, AnimationProperties::fromFlags(AnimationFlags::loopOverlay));
-    _roomScriptLoops[wanted] = animName;
+    if (phase > 0.0f) model.setAnimationTime(phase, true);
+    _roomScriptLoops[wanted] = {animation, ++_roomLoopRevision};
     return true;
 }
 
@@ -1731,6 +1750,26 @@ bool Area::moveCreature(const std::shared_ptr<Creature> &creature, const glm::ve
     dest.y += dir.y * speedDt;
 
     bool obstructed = sceneGraph.testWalk(origin, dest, creature.get(), collision);
+    // On the 401DXN incline a running step crosses the walkable floor
+    // above the horizontal sweep. Retest along the grade, keeping the
+    // original collision if a wall, prop or closed door blocks the climb.
+    if (obstructed && dynamic_cast<Room *>(collision.user) &&
+        collision.normal.z >= 0.7f && collision.normal.z < 1.0f &&
+        _services.game.surfaces.getWalkableSurfaces().count(collision.material)) {
+        const float rise = -glm::dot(dest - origin, collision.normal) / collision.normal.z;
+        if (rise > 0.0f && rise <= 0.3f) {
+            auto uphill = dest;
+            uphill.z += rise;
+            Collision landing;
+            Collision obstacle;
+            if (sceneGraph.testElevation(uphill, landing) && landing.user == collision.user &&
+                landing.intersection.z > origin.z && landing.intersection.z <= uphill.z &&
+                !sceneGraph.testWalk(origin, uphill, creature.get(), obstacle)) {
+                dest = uphill;
+                obstructed = false;
+            }
+        }
+    }
     // 302NAR cargo doors have a vertical 30 cm lip between room floors.
     // Retry only a room hit at an open threshold. Sweep again above the
     // riser so door leaves, props and walls still obstruct the same step.
@@ -2107,13 +2146,26 @@ void Area::updateRoomVisibility() {
             room.second->setVisible(true);
         }
     } else {
+        // The host simulates every player's room. Culling a room also
+        // disables its walkmesh, so include each player's adjacent rooms.
+        std::set<std::string> remoteRooms;
+        if (auto coop = _game.coop(); coop && coop->isHost()) {
+            for (const auto &actor : getObjectsByType(ObjectType::Creature)) {
+                if (!actor->room() || !coop->isPlayerControlled(actor->id())) continue;
+                const auto &name = actor->room()->name();
+                remoteRooms.insert(name);
+                auto adjacent = _visibility.equal_range(name);
+                for (auto it = adjacent.first; it != adjacent.second; ++it)
+                    remoteRooms.insert(it->second);
+            }
+        }
         auto adjRoomNames = _visibility.equal_range(leaderRoom->name());
         for (auto &room : _rooms) {
             // Room is visible if either of the following is true:
             // 1. party leader is not in a room
             // 2. this room is the party leaders room
             // 3. this room is adjacent to the party leaders room
-            bool visible = !leaderRoom || room.second.get() == leaderRoom;
+            bool visible = !leaderRoom || room.second.get() == leaderRoom || remoteRooms.count(room.first);
             if (!visible) {
                 for (auto adjRoom = adjRoomNames.first; adjRoom != adjRoomNames.second; adjRoom++) {
                     if (adjRoom->second == room.first) {
@@ -2123,6 +2175,10 @@ void Area::updateRoomVisibility() {
                 }
             }
             room.second->setVisible(visible);
+            // A scripted jump may query the floor before a guest has a room.
+            // Keep static floor queries independent of the host camera.
+            if (_game.coop() && _game.coop()->isHost() && room.second->walkmesh())
+                room.second->walkmesh()->setEnabled(true);
         }
     }
 }
@@ -2255,9 +2311,11 @@ void Area::updateLeaderTriggerOccupancy() {
     checkTriggersIntersection(leader, /*fireTransitions=*/false);
     // On Telos a_veteran jumps Kreia to the window and a_veteranend
     // jumps Atton to his bed. Neither crosses the trigger by walking.
-    // Only replay occupancy for these two scripted NPC marks. The stock
+    // On Nar Shaddaa k_c7e3_death jumps C6-E3 onto wp_c6e3_1. The
+    // warehouse trigger checks for the droid itself, not the player.
+    // Only replay occupancy for these scripted NPC marks. The stock
     // OnEnter scripts still own their conditions and one-shot flags.
-    if (_game.module() && _game.module()->name() == "203tel" && _game.module()->area().get() == this) {
+    if (_game.module() && _game.module()->area().get() == this) {
         auto checkMark = [&](const char *actorTag, const char *triggerTag) {
             auto actor = getObjectByTag(actorTag);
             if (!actor || actor == leader || !_game.isRuntimeObjectLive(*actor)) return;
@@ -2268,8 +2326,12 @@ void Area::updateLeaderTriggerOccupancy() {
                 trigger->addTenant(actor);
             }
         };
-        checkMark("kreia", "tr_veteran");
-        checkMark("atton", "tr_attonfire");
+        if (_game.module()->name() == "203tel") {
+            checkMark("kreia", "tr_veteran");
+            checkMark("atton", "tr_attonfire");
+        } else if (_game.module()->name() == "303nar") {
+            checkMark("c6e3", "tr_c6e3conv");
+        }
     }
 }
 

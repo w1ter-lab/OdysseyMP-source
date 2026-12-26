@@ -84,6 +84,9 @@ bool CoopSession::hostOpenGuestBench(HostClient &client, const std::shared_ptr<O
         return false;
     }
     auto kind = coopScriptBench(_game, placeable->getOnUsed());
+    if (kind == CoopBench::None && freeMode() && hasLobbyRules()) {
+        kind = coopTerminalBench(_game, placeable->conversation());
+    }
     if (kind == CoopBench::None) {
         return false;
     }

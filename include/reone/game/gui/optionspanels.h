@@ -19,6 +19,7 @@
 
 #include "../gui.h"
 #include "../keymap.h"
+#include "../usersettings.h"
 
 #include "reone/gui/control.h"
 #include "reone/gui/scrollview.h"
@@ -59,6 +60,10 @@ public:
     void refresh();
 
 private:
+    friend class OptionsPanels;
+    std::optional<UserSettings> _draft;
+    UserSettings &settingsForPanel();
+    void acceptGraphics();
     OptionsPanels &_stack;
     std::string _base;
     std::vector<std::shared_ptr<gui::ToggleButton>> _toggles;

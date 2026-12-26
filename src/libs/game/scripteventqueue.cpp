@@ -205,6 +205,14 @@ void ScriptEventQueue::dispatch(Game &game, Object &target, uint32_t caller, con
         dispatchSpellCastAt(game, target, event);
         return;
     }
+    // On Dxun, each heartbeat appends a full tour of Mandalore's quarters.
+    // Never queue another lap behind an existing one or after departure.
+    if (event.number() == 1001 && target.getOnUserDefined() == "k_mandalore_ud" &&
+        target.tag() == "g_mandalore" && game.module() && game.module()->name() == "403dxn" &&
+        (!target.actions().empty() || target.isInConversation() ||
+         game.getGlobalNumber("403DXN_Price_Passage") >= 50)) {
+        return;
+    }
     game.scriptRunner().run(
         target.getOnUserDefined(),
         {{ArgKind::Caller, Variable::ofObject(target.id())},

@@ -42,6 +42,7 @@ public:
 
     /** Reload the quest list from the journal. */
     void refresh();
+    void update(float dt) override;
 
     /** The sort orders: K1's BTN_SORT cycle and K2's four filter buttons. */
     enum class Filter {
@@ -72,6 +73,10 @@ public:
     static Filter nextK1Sort(Filter filter);
 
 private:
+    std::shared_ptr<gui::Button> _track;
+    std::string _selectedPlot, _lastPinned;
+    uint64_t _journalRevision {};
+    void refreshTrackButton();
 
     struct Controls {
         std::shared_ptr<gui::Button> BTN_EXIT;

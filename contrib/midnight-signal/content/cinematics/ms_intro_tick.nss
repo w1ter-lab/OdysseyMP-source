@@ -16,16 +16,35 @@ void WorkAt(object who, string tag, float x, float y, int anim) {
 }
 void main() {
     object world = GetModule();
-    // Short, silent exchanges between the survivors. Never queue behind a scene.
+    if (OBJECT_SELF==world && GetLocalBoolean(world,20) && GetLocalNumber(world,0)<2) {
+        object bot=GetObjectByTag("ms_service");
+        if (GetIsObjectValid(bot) && GetCurrentAction(bot)==ACTION_QUEUEEMPTY) {
+            SetLocalBoolean(bot,1,!GetLocalBoolean(bot,1));
+            if(GetLocalBoolean(bot,1)) AssignCommand(bot,ActionMoveToLocation(Location(Vector(21.4,37.5,2.4),0.0),FALSE));
+            else AssignCommand(bot,ActionMoveToLocation(Location(Vector(21.4,35.0,-1.0),0.0),FALSE));
+        }
+    }
+    // Never queue behind a scene.
     int stage = GetLocalNumber(world,0);
     if (OBJECT_SELF==world && (stage==2 || stage==3 || stage==5)) {
         object bench=GetObjectByTag("ms_bench_e");
         object tech=GetObjectByTag("ms_passenger");
         object courier=GetObjectByTag("ms_passenger2");
         if (!GetIsObjectValid(bench) || !GetIsObjectValid(tech) || !GetIsObjectValid(courier)) return;
-        if (GetLocalBoolean(bench,1) || GetIsInConversation(GetObjectByTag("ms_crew"))) return;
+        if (GetLocalBoolean(GetObjectByTag("ms_snap"),1) || GetLocalBoolean(bench,1) || GetIsInConversation(GetObjectByTag("ms_crew"))) return;
         int line=(GetLocalNumber(bench,8)+1)%4;
         SetLocalNumber(bench,8,line);
+        object cleaner=GetObjectByTag("ms_clean");
+        if (GetIsObjectValid(cleaner) && GetLocalNumber(cleaner,1)==0 && GetCurrentAction(cleaner)==ACTION_QUEUEEMPTY)
+            AssignCommand(cleaner,ActionMoveToLocation(Location(Vector(21.4,line<2?73.5:70.25,line<2?-2.8:-3.6),0.0),FALSE));
+        if (stage==3 && !GetLocalBoolean(bench,9) && line==2) {
+            SetLocalBoolean(bench,9,TRUE);
+            BarkString(OBJECT_INVALID,MS_GN_BANTER);
+        }
+        if (stage==5 && !GetLocalBoolean(bench,10) && line==1) {
+            SetLocalBoolean(bench,10,TRUE);
+            BarkString(OBJECT_INVALID,MS_GN_BANTER_B);
+        }
         WorkAt(GetObjectByTag("ms_pilot"),"ms_greeting",-5.4,70.7,line%2==0 ? ANIMATION_LOOPING_LISTEN : ANIMATION_LOOPING_TALK_NORMAL);
         WorkAt(tech,"ms_dispatch",7.25,67.8,line==2 ? ANIMATION_FIREFORGET_HEAD_TURN_LEFT : ANIMATION_LOOPING_USE_COMPUTER);
         if (line==3 && GetLocalBoolean(world,16))

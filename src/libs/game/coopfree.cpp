@@ -7,6 +7,8 @@
 // host keeps its full AI party and owns the story. Guests get every XP award
 // the host gets and trade with their own credits.
 
+
+#include "reone/resource/savesroot.h"
 #include "reone/game/object/trigger.h"
 #include "reone/game/coopsession.h"
 #include "reone/game/midnightsignal.h"
@@ -50,6 +52,7 @@
 #include "reone/game/storesession.h"
 #include "reone/resource/dialog.h"
 #include "reone/resource/provider/dialogs.h"
+#include "reone/resource/provider/gffs.h"
 #include "reone/resource/provider/scripts.h"
 #include "reone/script/program.h"
 #include "reone/script/routines.h"
@@ -275,8 +278,9 @@ void CoopSession::hostHandleGuest(HostClient &client, const GuestCharacter &gues
     client.guestReceived = true;
     client.requestOrder = _nextRequestOrder++;
     hostTrimAbsentGuests();
-    info("Co-op: " + client.name + " brings " + guest.name + " (" + std::to_string(guest.items.size()) + " items, " +
-         std::to_string(guest.credits) + " credits)");
+    const auto &admitted = _guests.at(client.name);
+    info("Co-op: " + client.name + " brings " + admitted.name + " (" + std::to_string(admitted.items.size()) + " items, " +
+         std::to_string(admitted.credits) + " credits)");
 }
 
 void CoopSession::hostUpdateGuests() {
@@ -400,7 +404,8 @@ std::shared_ptr<Creature> CoopSession::hostSpawnGuest(HostClient &client, const 
         creature->setCurrentForcePoints(creature->maxForcePoints());
         creature->setXP(guest.xp);
         for (const auto &entry : guest.items) {
-            auto item = _game.newItemFromBlueprint(entry.resref);
+            auto item = freeMode() ? _game.newItemFromBlueprint(entry.resref)
+                                   : storyItem(entry.resref, entry.nameRef, entry.baseCost, entry.modelVariation);
             pendingItem = item;
             if (!item || !boost::iequals(item->blueprintResRef(), entry.resref)) {
                 unresolvedItems.push_back(entry);
@@ -441,12 +446,25 @@ std::shared_ptr<Creature> CoopSession::hostSpawnGuest(HostClient &client, const 
     // joins the leader; else beside the leader.
     bool returned = hostPlaceAtAwaySpot(client, *creature, leader);
     bool placed = returned;
+    // At the west recorder the usual shoulder slot seals the narrow aisle
+    // between the pilot and the transmitter. Keep arriving crew in the hall.
+    if (!placed && module->name()==kMidnightModule && module->getLocalNumber(0)>=3 &&
+        leader.position().x < -3.f && leader.position().y > 68.f && leader.position().y < 76.f) {
+        glm::vec3 spot(-2.f + 1.3f * (index % 4), 71.8f - 1.3f * (index / 4), leader.position().z);
+        creature->setPosition(area.findFreeCreaturePosition(*creature, spot));
+        placed = area.landObject(*creature) && glm::distance(creature->position(), spot) < 1.2f;
+    }
     for (const auto &offset : coopStandInOffsets(leader.getFacing(), index)) {
         if (placed) {
             break;
         }
         creature->setPosition(leader.position() + glm::vec3(offset, 0.0f));
-        if (area.landObject(*creature)) {
+        // A floor hit can put a guest against a wall at the 902MAL entrance.
+        // Require an unobstructed approach and a little space beyond the spawn.
+        const glm::vec3 lift(0.f, 0.f, 0.35f);
+        if (area.landObject(*creature) &&
+            area.isStraightWalkClear(leader.position() + lift,
+                                     creature->position() + lift + glm::vec3(offset * 0.25f, 0.f), &leader)) {
             placed = true;
         }
     }
@@ -493,6 +511,11 @@ std::shared_ptr<Creature> CoopSession::hostSpawnGuest(HostClient &client, const 
             }
         }
     }
+    auto identity = _guestPersistentKeys.find(client.name);
+    if (identity != _guestPersistentKeys.end() && _fallenGuestKeys.erase(identity->second)) {
+        creature->restoreFallenGuest();
+        info("Co-op field aid: rejoined downed");
+    }
     client.guestSyncTick = _game.tickCount();
     _standInSource[creature->id()] = creature->id();
     info("Co-op: " + client.name + "'s " + guest.name + " is in " + module->name() + " (id " + std::to_string(creature->id()) + ")");
@@ -508,6 +531,7 @@ void CoopSession::startNewStoryCampaign() {
     if (!isHost() || freeMode() || !ownCharacters()) return;
     _guests.clear();
     _guestOwners.clear();
+    _fallenGuestKeys.clear();
     _guestPersistentKeys.clear();
     _guestJoinBaseline.clear();
     _loadedGuestCheckpoint.clear();
@@ -540,6 +564,9 @@ void CoopSession::restoreGuestCheckpoint(const std::vector<uint8_t> &bytes) {
     GuestCheckpoint saved;
     if (!bytes.empty() && !decodeGuestCheckpoint(bytes, freeMode(), saved))
         throw std::runtime_error("Co-op guest checkpoint is invalid or belongs to another mode");
+    _fallenGuestKeys.clear();
+    // Runtime IDs can be reused by an entirely different container on load.
+    _lootBaseline.clear();
     _loadedGuestCheckpoint = saved;
     for (auto &[name, guest] : _guests) {
         auto key = _guestPersistentKeys.find(name);
@@ -591,6 +618,10 @@ void CoopSession::hostSyncGuest(HostClient &client, bool sendIt) {
                 guest.items.push_back({resref, static_cast<uint16_t>(std::clamp(item->stackSize(), 1, 65535)), static_cast<uint8_t>(slot),
                                        item->upgrades(), static_cast<int16_t>(std::clamp(item->modelVariation(), -1, 1000)),
                                        _game.isTSL() ? std::optional(item->upgradeSlots()) : std::nullopt});
+                if (!freeMode()) {
+                    guest.items.back().nameRef = item->localizedNameRef();
+                    guest.items.back().baseCost = item->cost();
+                }
             }
         }
         // A recovered blueprint may claim a slot the guest filled while it
@@ -641,6 +672,10 @@ void CoopSession::hostDespawnGuest(HostClient &client) {
     auto creature = _game.getObjectById<Creature>(id);
     auto module = _game.module();
     if (creature && module && module->area()) {
+        auto identity = _guestPersistentKeys.find(client.name);
+        if (identity != _guestPersistentKeys.end() && creature->isDead() &&
+            client.loadedGeneration == _generation && !_config.midnightSignal)
+            _fallenGuestKeys.insert(identity->second);
         hostRememberAwaySpot(client, *creature);
         creature->clearAllActions();
         module->area()->destroyObject(*creature);
@@ -675,6 +710,8 @@ void CoopSession::hostSendGuestInventory(HostClient &client) {
     SharedInventory inventory;
     inventory.owner = creature->id();
     inventory.credits = record->second.credits;
+    inventory.components = record->second.components;
+    inventory.chemicals = record->second.chemicals;
     for (const auto &item : creature->items()) {
         auto resref = item ? itemResRef(*item) : std::string();
         if (resref.empty() || inventory.items.size() >= kMaxInventoryItems) {
@@ -696,6 +733,22 @@ void CoopSession::hostSendGuestInventory(HostClient &client) {
 
 // Stores (design, "Stores": guests buy and sell with their own credits; the
 // stock is shared, so a unique item one player buys is gone for everyone)
+
+bool CoopSession::hostRouteStoryStore(uint32_t storeId, uint32_t customerId) {
+    if (!isHost() || freeMode() || _config.hostOnlyTrading || !_pcSpeaker || !storeId) return false;
+    for (auto &[connection, client] : _clients) {
+        if (!client.terminalControl || !client.welcomed || hostControlledId(client) != _pcSpeaker) continue;
+        // Some authored dialogues pass the party leader to OpenStore.
+        auto leader = _game.party().getLeader();
+        if (customerId && customerId != _pcSpeaker && (!leader || customerId != leader->id())) return false;
+        client.storeOpen = storeId;
+        client.storeSent.clear();
+        info("Co-op: " + client.name + " browses Story store " + std::to_string(storeId));
+        hostSendStore(client, true);
+        return true;
+    }
+    return false;
+}
 
 bool CoopSession::hostOpenGuestStore(HostClient &client, const std::shared_ptr<Object> &merchant) {
     auto module = _game.module();
@@ -737,7 +790,7 @@ void CoopSession::hostSendStore(HostClient &client, bool open) {
     // Story Mode: the actor's non-equipped items are the shared party
     // inventory (Party::sharedInventoryReceiver), not just what this one
     // companion happens to be carrying.
-    auto inventoryOwner = actor ? _game.party().sharedInventoryReceiver(actor) : nullptr;
+    auto inventoryOwner = actor && !freeMode() ? _game.party().sharedInventoryReceiver(actor) : actor;
     if (!view.store) {
         return;
     }
@@ -1206,12 +1259,39 @@ int terminalKind(Game &game, const std::string &dialogResRef) {
 
 } // namespace
 
+// Some K2 stations launch crafting from a dialogue node, not OnUsed.
+// A local read-only terminal cannot execute that action on the host.
+CoopBench coopTerminalBench(Game &game, const std::string &dialogResRef) {
+    if (!game.isTSL() || terminalKind(game, dialogResRef) != 1) return CoopBench::None;
+    auto dialog = game.services().resource.dialogs.get(boost::to_lower_copy(dialogResRef));
+    if (!dialog) return CoopBench::None;
+    CoopBench found = CoopBench::None;
+    for (const auto *nodes : {&dialog->entries, &dialog->replies}) {
+        for (const auto &node : *nodes) {
+            for (const auto *script : {&node.script, &node.script2}) {
+                if (script->empty()) continue;
+                auto kind = coopScriptBench(game, *script);
+                if (kind == CoopBench::None) continue;
+                if (found != CoopBench::None && found != kind) return CoopBench::None;
+                found = kind;
+            }
+        }
+    }
+    return found;
+}
+
 CommandReject CoopSession::hostGuestTerminal(HostClient &client, const std::shared_ptr<Object> &terminal) {
     int kind = terminalKind(_game, terminal->conversation());
     if (kind == 0) {
         return CommandReject::HostLeadsConversation;
     }
     if (kind == 1) {
+        if (hasLobbyRules() && coopTerminalBench(_game, terminal->conversation()) != CoopBench::None) {
+            auto actor = _game.getObjectById<Creature>(client.guestId);
+            if (!actor || actor->isDead()) return CommandReject::ActorUnavailable;
+            hostUseBench(client, actor, terminal);
+            return CommandReject::None;
+        }
         // Changes nothing: the guest reads it on its own screen.
         hostNotice(client, NoticeKind::TerminalRead, std::to_string(terminal->id()) + " " + boost::to_lower_copy(terminal->conversation()));
         info("Co-op: " + client.name + " reads " + terminal->tag());
@@ -1307,6 +1387,12 @@ void CoopSession::clientHandleTerminalNotice(const Notice &notice) {
 }
 
 bool CoopSession::clientPickReply(int row) {
+    if (isClient() && !_clientTerminal && row >= 0 && row < int(kMaxReplies) &&
+        _votePrompt.round && _votePrompt.fingerprint == voteFingerprint() &&
+        _clientState == ClientState::Joined && _hostConnection) {
+        send(_hostConnection, encode(DialogueVote{_votePrompt.round, uint8_t(row + 1)}));
+        return true;
+    }
     if (!isClient() || !_clientTerminal || row < 0) {
         return false;
     }
@@ -1542,13 +1628,29 @@ void CoopSession::clientHandleStore(const StoreView &view) {
             continue;
         }
         item->setStackSize(entry.stack);
-        store->addItem(item);
+        store->addReplicatedStack(item);
         _storeLocal[item->id()] = entry.id;
     }
     if (_game.currentScreen() != Game::Screen::Store) {
         auto leader = _game.party().getLeader();
         _game.openStore(store, leader, 0, 0);
     }
+}
+
+std::optional<int> CoopSession::clientStorePrice(uint32_t localItemId, bool buying) const {
+    if (!clientStoreOpen()) return std::nullopt;
+    uint32_t hostId;
+    if (buying) {
+        auto it = _storeLocal.find(localItemId);
+        if (it == _storeLocal.end()) return std::nullopt;
+        hostId = it->second;
+    } else {
+        hostId = clientHostItemId(localItemId);
+    }
+    for (const auto &entry : buying ? _storeView.stock : _storeView.sellable) {
+        if (hostId && entry.id == hostId) return entry.price;
+    }
+    return std::nullopt;
 }
 
 bool CoopSession::clientStoreBuy(uint32_t localItemId) {

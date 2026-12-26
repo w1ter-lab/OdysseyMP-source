@@ -117,6 +117,8 @@ public:
     const std::string &baseBodyVariation() const { return _baseBodyVariation; }
     const std::string &itemClass() const { return _itemClass; }
     const std::string &localizedName() const { return _localizedName.str(); }
+    std::string menuName() const;
+    int32_t localizedNameRef() const { return _localizedName.id(); }
     float attackRange() const { return _attackRange; }
     /** baseitems.2da prefattackdist: the distance a wielder prefers to attack from. */
     float preferredAttackDistance() const { return _preferredAttackDistance; }
@@ -138,6 +140,9 @@ public:
     WeaponWield weaponWield() const { return _weaponWield; }
     CreatureSize weaponSize() const { return _weaponSize; }
     const std::string &description() const { return _description.str(); }
+    int32_t displayDescriptionRef() const {
+        return (_identified || _description.str().empty()) ? _descIdentified.id() : _description.id();
+    }
     const std::string &descIdentified() const { return _descIdentified.str(); }
     int baseItemType() const { return _baseItem; }
     int criticalThreat() const { return _criticalThreat; }
@@ -182,6 +187,7 @@ public:
     // END Upgrades
 
     /** Store ItemList entry that never runs out (UTM Infinite). */
+    uint8_t remainingCharges() const { return _charges; }
     bool isInfinite() const { return _infinite; }
     void setInfinite(bool infinite) { _infinite = infinite; }
 

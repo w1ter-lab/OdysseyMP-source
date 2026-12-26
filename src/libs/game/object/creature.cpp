@@ -1386,6 +1386,8 @@ bool Creature::resurrect(int hpPercent) {
 }
 
 bool Creature::isSelectable() const {
+    // The director owns cutscenes, not a talk interaction.
+    if (tag()=="ms_crew" && _game.module() && _game.module()->name()=="fb_midnight") return false;
     if (isParkedCanonicalHero(*this)) return false;
     bool hasDropableItems = false;
     for (auto &item : _items) {
@@ -2882,7 +2884,29 @@ static bool behaviorAllowsAttack(const Creature &actor, const Object &target) {
 }
 static constexpr float kIdleEngageRange = 15.0f;
 
+// Dxun's referee disqualifies the player for outside assistance. Leave
+// explicit orders to the stock scripts, but never volunteer a second fighter.
+static bool watchingBattleCircle(const Creature &actor) {
+    auto &game = actor.game();
+    auto module = game.module();
+    if (!module || module->name() != "403dxn" || !module->area()) return false;
+    auto player = game.party().player();
+    if (!player || player.get() == &actor ||
+        !(game.party().isMember(actor) || actor.isCoopPartyCharacter() ||
+          (game.coop() && game.coop()->isPlayerControlled(actor.id())))) return false;
+    for (const auto &obj : module->area()->getObjectsByType(ObjectType::Creature)) {
+        const auto &fighter = static_cast<const Creature &>(*obj);
+        const auto &tag = fighter.tag();
+        if (tag != "npc_davrel" && tag != "npc_kex" && tag != "npc_tagren" &&
+            tag != "npc_kelborn" && tag != "npc_bralor") continue;
+        if (fighter.getAttackTarget() == player || player->getAttackTarget().get() == &fighter)
+            return true;
+    }
+    return false;
+}
+
 void Creature::updateIdleEngage(float dt) {
+    if (watchingBattleCircle(*this)) return;
     // Only a character with nothing to do: any order of its own (a walk, an
     // attack, a skill, a following step) is left to run.
     const auto *coop = _game.coop();
@@ -2966,6 +2990,7 @@ void Creature::updateIdleEngage(float dt) {
 }
 
 void Creature::runAutoCombatRound() {
+    if (watchingBattleCircle(*this)) return;
     // A player's hand (the host's leader, a co-op player's character) on
     // auto-combat fights only while there is a fight: out of combat it stays
     // under its player's control, with no follow and no wandering.
@@ -3027,6 +3052,7 @@ void Creature::runAutoCombatRound() {
 }
 
 void Creature::runEndRoundScript() {
+    if (watchingBattleCircle(*this)) return;
     // Smarter companions (C13, opt-in): the brain decides the round instead
     // of the generic script, for AI-controlled party members only.
     if (companion::usesBrain(_game, *this)) {
@@ -5142,6 +5168,24 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
     // dead end. Walk to the open threshold first, then replan to the actual
     // destination. Never move the actor directly or bypass the locked door.
     auto pathGoal = dest;
+    // Both gates have the same tag. At the upper Dxun gate a long northbound
+    // path from the jamb repeatedly runs into the frame. Line up on the
+    // landing first, then walk through using the normal collision checks.
+    if (module->name() == "410dxn" && _game.coop() && _game.party().isMember(*this) &&
+        position().y > 88.f && position().y < 94.4f && dest.y > 97.f) {
+        for (const auto &obj : module->area()->objects()) {
+            if (obj->tag() != "tomb_door") continue;
+            auto door = std::dynamic_pointer_cast<Door>(obj);
+            if (!door || !door->isOpen() || door->position().y < 90.f) continue;
+            const auto offset = position() - door->position();
+            if (std::abs(offset.x) < 3.5f && std::abs(offset.z) < 1.f && offset.y < 0.f &&
+                std::abs(dest.x - door->position().x) < 4.f) {
+                pathGoal = door->position();
+                pathGoal.y += std::abs(offset.x) > 1.25f ? -4.4f : 2.6f;
+            }
+            break;
+        }
+    }
     // The Habat office floor extends under a desk and chair. Approach the
     // open doorway down its clear aisle before planning the long trip out.
     // Only steer automatic travel, never change direct movement or collision.
@@ -5195,6 +5239,19 @@ bool Creature::navigateTo(const glm::vec3 &dest, bool run, float distance, float
                 std::abs(offset.z) < 1.0f && glm::distance2(glm::vec2(dest), glm::vec2(door->position())) > 144.0f) {
                 pathGoal = door->position();
             }
+        }
+    }
+    // Remote's last generator in the Malachor Depths is at the end of
+    // a narrow dogleg. A single path can steer back and forth across the
+    // inside edge. Plan down the centre of each leg, retaining the original
+    // interaction range and all walkmesh and collision checks.
+    if (module->name() == "902mal" && _game.coop() && tag() == "remote" &&
+        glm::distance2(glm::vec2(dest), glm::vec2(-54.74f, -219.37f)) < 6.25f &&
+        position().x < -38.f && position().x > -67.f && position().y < -195.f) {
+        if (position().y > -209.7f) {
+            pathGoal = glm::vec3(-62.5f, -210.6f, 20.25f);
+        } else if (position().x < -60.5f) {
+            pathGoal = glm::vec3(-59.8f, -212.1f, 20.15f);
         }
     }
     _path = createPath(pf, position(), pathGoal);
@@ -5407,6 +5464,15 @@ std::string Creature::getDeadAnimation() const {
 }
 
 std::string Creature::getPauseAnimation() const {
+    // The Council scene leaves the masters in a looping death pose with
+    // positive HP. Reloading drops that loop. Keep the original dialogue
+    // interactions intact when rebuilding their idle pose after the scene.
+    if ((tag() == "vrook" || tag() == "kavar" || tag() == "zezkaiell") &&
+        _game.module() && _game.module()->name() == "650dan" &&
+        _game.getGlobalNumber("650DAN_Jedi_End") == 1 &&
+        _game.getGlobalNumber("650DAN_006EBO_Trans") == 1) {
+        return getDeadAnimation();
+    }
     const bool combatPose = _combatState.active || scriptSetting("FakeCombatState") != 0;
     if (_modelType == Creature::ModelType::Creature)
         return combatPose ? "creadyr" : "cpause1";
@@ -5943,7 +6009,23 @@ void Creature::deserialize(
     }
     deserializeAll(gff, identityContext);
 
+    const int savedHp = _currentHitPoints;
     restoreSerializedVitality();
+    if (identityContext.isSerializedState() && savedHp <= 0) {
+        // A living creature below its permanent HP bonus has a nonpositive
+        // base-axis value. Old saves are unambiguous only below the death
+        // threshold: TSL PCs can legitimately be incapacitated at -9..0.
+        bool positive = false;
+        bool dead = false;
+        const bool marked = gff.readBool(positive, "FBPositiveHP");
+        const bool alive = gff.readBool(dead, "Dead") && !dead;
+        const int restored = savedHp + static_cast<int>(_maxHitPoints) - _hitPoints;
+        if (alive && (marked ? positive : savedHp <= (_game.isTSL() && _isPC ? -10 : 0)) &&
+            restored > 0 && restored <= _maxHitPoints) {
+            _currentHitPoints = static_cast<int16_t>(restored);
+            updateDeathFromCurrentHitPoints();
+        }
+    }
 
     updateTransform();
     loadAppearance();

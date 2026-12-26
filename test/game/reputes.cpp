@@ -1214,6 +1214,19 @@ TEST(SavedPlayerRestoration,
     auto partyTable = emptyPartyTable(8);
     auto pc = savedPlayer("canonical_pc", 2147483646u, true);
     auto controlled = savedPlayer("t3m4", 330, true);
+    // The module player has equipment but no bag. Only the detached
+    // T3 roster record contains the parts looted in the fuel depot.
+    auto parts = inventory({{"k_repair_part", 2}, {"d_device_12", 1}});
+    auto roster = Gff::Builder()
+                      .field(Gff::Field::newCExoString("Tag", "T3M4"))
+                      .field(Gff::Field::newList("ItemList", parts->getList("ItemList")))
+                      .build();
+    EXPECT_CALL(fixture.engine.resourceModule().director(),
+                findSaveWorking(ResourceId("availnpc8", ResType::Utc)))
+        .WillOnce(Return(encodedGff(ResType::Utc, *roster)));
+    EXPECT_CALL(fixture.engine.resourceModule().twoDas(), get("baseitems"))
+        .WillRepeatedly(Return(std::make_shared<TwoDA>(
+            std::vector<std::string> {}, std::vector<TwoDA::Row> {})));
     auto ifo = Gff::Builder()
                    .field(Gff::Field::newList("Mod_PlayerList", {controlled}))
                    .build();
@@ -1225,6 +1238,11 @@ TEST(SavedPlayerRestoration,
     ASSERT_TRUE(fixture.game.party().actualPlayer());
     EXPECT_NE(fixture.game.party().player(), fixture.game.party().actualPlayer());
     EXPECT_EQ("t3m4", fixture.game.party().player()->tag());
+    ASSERT_EQ(2u, fixture.game.party().player()->items().size());
+    EXPECT_EQ(2, fixture.game.party().player()->items()[0]->stackSize());
+    EXPECT_EQ("k_repair_part", fixture.game.party().player()->items()[0]->tag());
+    EXPECT_EQ("d_device_12", fixture.game.party().player()->items()[1]->tag());
+    EXPECT_TRUE(fixture.game.party().actualPlayer()->items().empty());
     EXPECT_NE(330u, fixture.game.party().player()->id());
     EXPECT_EQ(
         fixture.game.party().player(),

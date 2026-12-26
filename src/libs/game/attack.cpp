@@ -1635,6 +1635,21 @@ bool navigateToAttackTarget(Game &game, Creature &attacker, Object &target, floa
         !area->hasLineOfSight(attacker, target)) {
         approach = kLineOfFireCloseInDistance;
     }
+    // The Iziz market turrets sit on raised mounts disconnected from the
+    // street. Aim the walk at the near edge of melee reach on the street.
+    // Keep the actual target and the ordinary horizontal reach test.
+    if (area && target.tag() == "turret_iziz" && !isRangedWieldType(attacker.getWieldType()) &&
+        target.position().z - attacker.position().z > 2.0f) {
+        const glm::vec2 delta(attacker.position() - target.position());
+        if (glm::dot(delta, delta) > approach * approach) {
+            const glm::vec2 edge = glm::vec2(target.position()) + glm::normalize(delta) * (approach - 0.25f);
+            auto z = walkmeshElevationAt(area->pathfinder().uni, edge, attacker.position().z);
+            if (z && std::abs(*z - attacker.position().z) < 0.5f) {
+                attacker.navigateTo(glm::vec3(edge, *z), true, 0.25f, dt);
+                return false;
+            }
+        }
+    }
     if (!attacker.navigateTo(target.position(), true, approach, dt)) {
         return false;
     }

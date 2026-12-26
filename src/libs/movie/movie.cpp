@@ -106,15 +106,17 @@ void Movie::render() {
         _graphicsSvc.context.bindTexture(*_texture);
         _texture->setPixels(_width, _height, PixelFormat::RGB8, Texture::Layer {frame.pixels}, true);
     }
-    _graphicsSvc.uniforms.setLocals([](auto &locals) {
+    const auto viewport = _graphicsSvc.context.viewport();
+    const bool magnified = viewport.z > _width && viewport.w > _height;
+    _graphicsSvc.uniforms.setLocals([magnified](auto &locals) {
         locals.reset();
+        if (magnified) locals.featureMask |= UniformsFeatureFlags::textureclarity;
         locals.uv = glm::mat3x4(
             glm::vec4(1.0f, 0.0f, 0.0f, 0.0f),
             glm::vec4(0.0f, -1.0f, 0.0f, 0.0f),
             glm::vec4(0.0f, 1.0f, 0.0f, 0.0f));
     });
     _graphicsSvc.context.useProgram(_graphicsSvc.shaderRegistry.get(ShaderProgramId::ndcTexture));
-    const glm::ivec4 &viewport = _graphicsSvc.context.viewport();
     float factor = std::min(
         viewport.z / static_cast<float>(_width),
         viewport.w / static_cast<float>(_height));

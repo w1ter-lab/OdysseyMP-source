@@ -137,7 +137,9 @@ void DialogGUI::onGUILoaded() {
 
     _controls.LB_REPLIES->setOnItemClick([this](const std::string &item) {
         int replyIdx = stoi(item);
-        pickReply(replyIdx);
+        auto &list = *_controls.LB_REPLIES;
+        int visible = replyIdx - list.getItemOffset();
+        if (visible >= 0 && visible < list.visibleItemCount()) pickReply(replyIdx);
     });
 }
 
@@ -156,6 +158,14 @@ Control::Extent DialogGUI::bandExtent(int top) const {
 Control::Extent DialogGUI::replySafeArea() const {
     int safeWidth = std::min(_game.options().graphics.width, _game.options().graphics.height * 4 / 3);
     int safeLeft = (_game.options().graphics.width - safeWidth) / 2;
+    // Keep a stable gutter on narrow displays. Voting must not move hit targets.
+    if (_game.coop()) {
+        int gutter = _game.options().graphics.width / 8;
+        if (safeLeft < gutter) {
+            safeWidth -= gutter - safeLeft;
+            safeLeft = gutter;
+        }
+    }
     return {safeLeft, _game.options().graphics.height - bandHeight(), safeWidth, bandHeight()};
 }
 
@@ -1053,14 +1063,8 @@ void DialogGUI::setMessage(std::string message) {
 }
 
 void DialogGUI::setReplyLines(std::vector<std::string> lines) {
-    _controls.LB_REPLIES->clearItems();
-
-    for (size_t i = 0; i < lines.size(); ++i) {
-        ListBox::Item item;
-        item.tag = std::to_string(i);
-        item.text = lines[i];
-        _controls.LB_REPLIES->addItem(std::move(item));
-    }
+    auto &list = *_controls.LB_REPLIES;
+    list.clearItems();
     // Replies start at the top-left of the centred 4:3 safe area within the
     // bottom band, indented past the scroll-bar column by their authored
     // offset so an overflowing list shows its bar beside the prose, not
@@ -1085,7 +1089,25 @@ void DialogGUI::setReplyLines(std::vector<std::string> lines) {
     extent.left = safeArea.left + indent;
     extent.width = safeArea.width - indent;
     extent.top = band.top;
-    _controls.LB_REPLIES->protoItem().setExtent(std::move(extent));
+    // addItem wraps immediately. Measure against the final gutter and bar,
+    // including the very first reply list in a conversation.
+    auto &proto = list.protoItem();
+    proto.setExtent(std::move(extent));
+    if (lines.empty()) return;
+    for (int attempt = 0; ; ++attempt) {
+        proto.setScale(textScale);
+        for (size_t i = 0; i < lines.size(); ++i) {
+            ListBox::Item item;
+            item.tag = std::to_string(i);
+            item.text = lines[i];
+            list.addItem(std::move(item));
+        }
+        // One oversized answer would otherwise leave a blank page, since
+        // the list only scrolls by complete rows. Keep a uniform font.
+        if (attempt >= 16 || list.rowsFitIndividually()) break;
+        list.clearItems();
+        textScale *= 0.9f;
+    }
 }
 
 void DialogGUI::update(float dt) {

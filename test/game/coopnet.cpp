@@ -440,6 +440,22 @@ TEST_F(CoopNetTest, skills_go_on_objects_and_only_the_object_skills) {
     EXPECT_EQ(net::CommandReject::TargetInvalid, validateCoopCommand(*_game, skill, _trask->id(), targets));
 }
 
+TEST_F(CoopNetTest, discovered_mine_is_selectable_on_replica_without_a_local_roll) {
+    auto trap = _game->newTrigger();
+    trap->configureMine(3, glm::vec3(3.0f, 1.0f, 0.0f), Faction::Hostile1, _sith->id(), 20, 20);
+    _area->add(trap);
+    ASSERT_TRUE(CoopReplication::isReplicated(*trap));
+    auto state = CoopReplication::capture(*trap, "mine");
+    ASSERT_FALSE(state.flags & net::kFlagSelectable);
+    state.flags |= net::kFlagSelectable;
+    CoopReplication::apply(*_game, *trap, state, net::kFieldFlags);
+    EXPECT_TRUE(trap->isSelectable());
+    state.open = true;
+    CoopReplication::apply(*_game, *trap, state, net::kFieldOpenLock);
+    EXPECT_FALSE(trap->isSelectable());
+    EXPECT_FALSE(trap->isTrap());
+}
+
 TEST_F(CoopNetTest, disarm_trap_requires_control_detection_and_reach) {
     traskJoins();
     _trask->attributes().setSkillRank(SkillType::Demolitions, 1);
@@ -709,6 +725,15 @@ TEST_F(CoopNetTest, guest_replica_receives_light_and_dark_alignment_values) {
     }
 }
 
+TEST(CinematicNotice, room_animation_round_trips_as_bounded_text) {
+    net::Notice sent {net::NoticeKind::RoomLoop, "42 2 345 104perg"}, got;
+    ASSERT_TRUE(net::decode(net::encode(sent), got));
+    EXPECT_EQ(sent.kind, got.kind);
+    EXPECT_EQ(sent.text, got.text);
+    sent.text.resize(net::kMaxStringBytes + 1, 'a');
+    EXPECT_FALSE(net::decode(net::encode(sent), got));
+}
+
 TEST_F(CoopSessionTest, movie_start_and_stop_publish_without_a_simulation_tick) {
     _client.send(hello());
     exchange();
@@ -744,9 +769,13 @@ TEST_F(CoopSessionTest, a_guest_joining_during_a_movie_gets_its_name_without_a_w
     _client.send(hello());
     exchange();
     auto messages = _client.take<net::Notice>(net::MessageType::Notice);
-    ASSERT_EQ(1u, messages.size());
-    EXPECT_EQ(net::NoticeKind::MovieState, messages[0].kind);
-    EXPECT_EQ("permov01", messages[0].text);
+    // Welcome sends the lobby settings as well as the current movie.
+    ASSERT_EQ(2u, messages.size());
+    if (messages[0].kind == net::NoticeKind::MovieState) std::swap(messages[0], messages[1]);
+    EXPECT_EQ(net::NoticeKind::Info, messages[0].kind);
+    EXPECT_EQ(0u, messages[0].text.find("FBR1:"));
+    EXPECT_EQ(net::NoticeKind::MovieState, messages[1].kind);
+    EXPECT_EQ("permov01", messages[1].text);
 }
 
 class SnapshotGateTransport : public net::ITransport {
@@ -1130,6 +1159,45 @@ void reone::game::TestGameModule::setDoorLink(Door &door, std::string module, st
 
 // N2: ready check, enemy scaling, pause cooldown
 
+TEST(CoopReadyCheck, lost_voter_cancels_pending_campaign_travel) {
+    CoopReadyCheck check;
+    check.start(7, 0, "233tel", 0.f, {{0, "Host"}, {1, "A"}, {2, "B"}});
+    check.answer(1, true);
+    check.participantDisconnected(99);
+    check.participantDisconnected(0);
+    EXPECT_EQ(true, check.active());
+    check.participantDisconnected(2);
+    EXPECT_EQ(false, check.active());
+    EXPECT_EQ(reone::net::ReadyState::Cancelled, check.message(2.f).state);
+    EXPECT_EQ(false, check.answer(2, true));
+    check.start(8, 1, "233tel", 3.f, {{0, "Host"}, {1, "A"}});
+    check.participantDisconnected(1);
+    EXPECT_EQ(reone::net::ReadyState::Cancelled, check.message(4.f).state);
+}
+
+TEST(CoopReadyCheck, campaign_busy_player_blocks_majority) {
+    CoopReadyCheck check;
+    check.start(1, 0, "233tel", 0.f, {{0, "Host"}, {1, "A"}, {2, "B"}});
+    check.answer(1, true);
+    check.setBusy(2, true);
+    EXPECT_EQ(CoopReadyCheck::Outcome::Pending, check.evaluateGroup(1.f));
+    EXPECT_EQ(CoopReadyCheck::Outcome::Cancelled, check.evaluateGroup(30.f));
+}
+
+TEST(CoopReadyCheck, campaign_decline_cancels_and_retry_waits_for_menu) {
+    CoopReadyCheck check;
+    check.start(1, 0, "233tel", 0.f, {{0, "Host"}, {1, "A"}, {2, "B"}});
+    check.answer(1, true);
+    check.answer(2, false);
+    EXPECT_EQ(CoopReadyCheck::Outcome::Cancelled, check.evaluateGroup(1.f));
+    check.start(2, 0, "233tel", 2.f, {{0, "Host"}, {1, "A"}});
+    check.setBusy(1, true);
+    check.answer(1, true);
+    EXPECT_EQ(CoopReadyCheck::Outcome::Pending, check.evaluateGroup(3.f));
+    check.setBusy(1, false);
+    EXPECT_EQ(CoopReadyCheck::Outcome::Passed, check.evaluateGroup(4.f));
+}
+
 TEST(CoopReadyCheck, everyone_ready_passes_at_once) {
     CoopReadyCheck check;
     check.start(1, 0, "end_m01ab", 10.0f, {{0, "Host"}, {1, "Guest"}});
@@ -1190,11 +1258,14 @@ TEST(CoopEnemyScaling, follows_the_design_steps_per_player) {
     EXPECT_TRUE(near(1.05f, coopEnemyScale(2).damage));
     EXPECT_TRUE(near(2.0f, coopEnemyScale(3).hp));
     EXPECT_TRUE(near(1.10f, coopEnemyScale(3).damage));
-    EXPECT_TRUE(near(2.05f, coopEnemyScale(4).hp));
+    EXPECT_TRUE(near(2.75f, coopEnemyScale(4).hp));
+    EXPECT_TRUE(near(3.50f, coopEnemyScale(5).hp));
+    EXPECT_TRUE(near(4.25f, coopEnemyScale(6).hp));
+    EXPECT_TRUE(near(5.00f, coopEnemyScale(7).hp));
     EXPECT_TRUE(near(1.125f, coopEnemyScale(4).damage));
-    EXPECT_TRUE(near(2.25f, coopEnemyScale(8).hp));
+    EXPECT_TRUE(near(5.75f, coopEnemyScale(8).hp));
     EXPECT_TRUE(near(1.225f, coopEnemyScale(8).damage));
-    EXPECT_TRUE(near(2.25f, coopEnemyScale(12).hp)) << "capped at 8 players";
+    EXPECT_TRUE(near(5.75f, coopEnemyScale(12).hp)) << "capped at 8 players";
     EXPECT_TRUE(near(1.0f, coopEnemyScale(3, 0.0f).hp)) << "the host turned it off";
     EXPECT_TRUE(near(1.5f, coopEnemyScale(3, 0.5f).hp));
 }
@@ -2673,6 +2744,25 @@ TEST_F(CoopStandInSessionTest, solo_mode_and_a_dropped_player_leave_no_stand_in)
     EXPECT_FALSE(_session->isStandIn(id));
 }
 
+TEST_F(CoopStandInSessionTest, joining_and_leaving_preserve_enemy_health_fraction) {
+    ON_CALL(_engine.gameModule().reputes(), getIsEnemy(An<const Creature &>(), An<const Creature &>()))
+        .WillByDefault(Invoke([this](const Creature &source, const Creature &) { return &source == _sith.get(); }));
+    _sith->setMaxHitPoints(20);
+    _sith->setCurrentHitPoints(10);
+    join();
+    tick();
+    ASSERT_EQ(30, _sith->maxHitPoints());
+    EXPECT_EQ(15, _sith->currentHitPoints());
+    EXPECT_EQ(21, _session->scaleEnemyDamage(_sith.get(), *_player, 20));
+    _sith->setCurrentHitPoints(3);
+    _client.transport->close(_client.connection, "gone");
+    exchange();
+    tick();
+    EXPECT_EQ(20, _sith->maxHitPoints());
+    EXPECT_EQ(2, _sith->currentHitPoints());
+    EXPECT_FALSE(_sith->isDead());
+}
+
 TEST_F(CoopStandInSessionTest, module_snapshots_see_no_stand_in_and_base_enemy_hit_points) {
     _sith->setMaxHitPoints(20);
     _sith->setCurrentHitPoints(20);
@@ -2709,6 +2799,23 @@ TEST_F(CoopStandInSessionTest, enemy_damage_to_a_stand_in_is_scaled_like_the_par
 }
 
 // Co-op completeness: shared inventory, character sheet, barks, level-up, equipment
+
+TEST(CoopCompleteness, crafting_balances_follow_inventory_and_reset_on_empty_snapshot) {
+    net::SharedInventory inventory, received;
+    inventory.owner = 1;
+    auto empty = net::encode(inventory);
+    inventory.components = 17;
+    inventory.chemicals = 11;
+    auto bytes = net::encode(inventory);
+    ASSERT_TRUE(net::decode(bytes, received));
+    EXPECT_EQ(17u, received.components);
+    EXPECT_EQ(11u, received.chemicals);
+    bytes.pop_back();
+    EXPECT_FALSE(net::decode(bytes, received));
+    ASSERT_TRUE(net::decode(empty, received));
+    EXPECT_EQ(0u, received.components);
+    EXPECT_EQ(0u, received.chemicals);
+}
 
 TEST(CoopCompleteness, inventory_sheet_and_bark_round_trip) {
     net::SharedInventory inventory;
@@ -4580,6 +4687,11 @@ TEST_F(CoopFreeHostileTest, absent_characters_are_bounded_and_a_reused_name_brin
         ASSERT_EQ("Char" + std::to_string(i), characterOf("Guest" + std::to_string(i)));
         _fake->drop(100 + i);
         exchange();
+        // Exercise record eviction independently of the seven-seat limit.
+        // Releasing a lobby seat must not discard the saved character.
+        auto seats = _session->reservedSeats();
+        ASSERT_EQ(1u, seats.size());
+        ASSERT_TRUE(_session->releaseSeat(seats.front().clientId));
         EXPECT_LE(guestRecords(), 32) << "absent approved records are bounded";
     }
     EXPECT_EQ(32, guestRecords());
@@ -4728,6 +4840,22 @@ protected:
     std::unique_ptr<CoopSession> _session;
 };
 
+TEST_F(CoopRejoinStoreTest, non_campaign_welcome_cannot_replace_the_local_session) {
+    const std::string key = "addr:127.0.0.1:27015";
+    for (const std::string mode : {"story/custom", "free", "story/midnight-signal/other"}) {
+        SCOPED_TRACE(mode);
+        launchClient("Alice", key);
+        ASSERT_EQ(0u, helloToken());
+        net::Welcome welcome;
+        welcome.rejoinToken = 423;
+        welcome.mode = mode;
+        hostSends(net::encode(welcome));
+        EXPECT_EQ(CoopSession::JoinProgress::Failed, _session->joinProgress());
+        EXPECT_EQ(0u, loadRejoinToken(_store, key, "Alice", 0));
+        EXPECT_FALSE(_session->statusJson().at("loaded").as_bool());
+    }
+}
+
 TEST_F(CoopRejoinStoreTest, a_saved_token_is_found_only_for_its_session_and_name_and_expires) {
     saveRejoinToken(_store, "code:K7QM4TXR", "Alice", 0xFEDCBA9876543210ull, 1000);
     EXPECT_EQ(0xFEDCBA9876543210ull, loadRejoinToken(_store, "code:K7QM4TXR", "Alice", 1001)) << "a 64-bit token survives the file";
@@ -4805,6 +4933,8 @@ TEST_F(CoopHostileTest, a_restarted_client_with_its_saved_token_reclaims_its_slo
     ASSERT_FALSE(_session->isPlayerControlled(_trask->id()));
 
     // Somebody else, same name, no token; then one with a wrong token.
+    auto original = _session->reservedSeats();
+    ASSERT_EQ(1u, original.size());
     join(2, "Alice");
     say(2, slot);
     exchange();
@@ -4814,6 +4944,16 @@ TEST_F(CoopHostileTest, a_restarted_client_with_its_saved_token_reclaims_its_slo
     EXPECT_EQ(net::SlotStatus::StandIn, lastSlot(2)->status);
     _fake->drop(2);
     exchange();
+    // Both seats are now held. Free only the namesake's seat so the
+    // wrong token reaches slot selection without displacing Alice.
+    auto held = _session->reservedSeats();
+    ASSERT_EQ(2u, held.size());
+    for (const auto &seat : held) {
+        if (seat.clientId != original.front().clientId)
+            ASSERT_TRUE(_session->releaseSeat(seat.clientId));
+    }
+    ASSERT_EQ(1u, _session->reservedSeats().size());
+    EXPECT_EQ(original.front().clientId, _session->reservedSeats().front().clientId);
     join(4, "Alice", token ^ 1);
     say(4, slot);
     exchange();
@@ -6116,6 +6256,20 @@ TEST_F(CoopFreeSessionTest, a_guests_shield_absorbs_only_its_guests_damage) {
         }
     }
     EXPECT_TRUE(replicated);
+}
+
+TEST_F(CoopFreeSessionTest, a_fallen_host_does_not_despawn_the_surviving_guest) {
+    join(sampleGuest());
+    tick();
+    const auto id = guestId();
+    auto guest = _game->getObjectById<Creature>(id);
+    ASSERT_TRUE(guest);
+    _player->damage(1000, _sith);
+    ASSERT_TRUE(_player->isDead());
+    tick();
+    EXPECT_EQ(id, guestId());
+    EXPECT_EQ(guest, _game->getObjectById<Creature>(id));
+    EXPECT_TRUE(_session->isPlayerControlled(id));
 }
 
 TEST_F(CoopFreeSessionTest, a_downed_guest_survives_snapshot_reconstruction_without_reviving_or_warping) {

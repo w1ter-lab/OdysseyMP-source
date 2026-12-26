@@ -2,9 +2,12 @@
 
 #include "reone/game/game.h"
 #include "reone/game/coopsession.h"
+#include "reone/game/action/usetalentonobject.h"
+#include "reone/game/object/creature.h"
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iomanip>
@@ -59,17 +62,23 @@ ByteBuffer encodeSaveScreenshot(
     graphics::PixelFormat format,
     const ByteBuffer &pixels) {
     size_t channels;
-    bool bgr;
+    bool bgr = false;
+    bool floating = false;
     switch (format) {
     case graphics::PixelFormat::RGB8: channels = 3; bgr = false; break;
     case graphics::PixelFormat::BGR8: channels = 3; bgr = true; break;
     case graphics::PixelFormat::RGBA8: channels = 4; bgr = false; break;
     case graphics::PixelFormat::BGRA8: channels = 4; bgr = true; break;
+    // Texture::flushGPUToCPU reads half-float render targets as GL_FLOAT.
+    case graphics::PixelFormat::RGB16F: channels = 3; floating = true; break;
+    case graphics::PixelFormat::RGBA16F: channels = 4; floating = true; break;
     default:
-        throw ValidationException("save screenshot source must be RGB8 or RGBA8");
+        throw ValidationException("unsupported save screenshot pixel format");
     }
+    const size_t stride = channels * (floating ? sizeof(float) : 1);
     if (width == 0 || height == 0 ||
-        static_cast<uint64_t>(width) * height * channels != pixels.size()) {
+        pixels.size() % stride != 0 ||
+        static_cast<uint64_t>(width) * height != pixels.size() / stride) {
         throw ValidationException("save screenshot source dimensions do not match its pixels");
     }
 
@@ -85,9 +94,18 @@ ByteBuffer encodeSaveScreenshot(
             const uint32_t sourceX = cropX + static_cast<uint32_t>(
                 (static_cast<uint64_t>(2 * x + 1) * crop) / (2 * kPreviewSize));
             const size_t source =
-                (static_cast<size_t>(sourceY) * width + sourceX) * channels;
+                (static_cast<size_t>(sourceY) * width + sourceX) * stride;
             const size_t target =
                 (static_cast<size_t>(y) * kPreviewSize + x) * 3;
+            if (floating) {
+                for (size_t c = 0; c < 3; ++c) {
+                    float value;
+                    std::memcpy(&value, pixels.data() + source + c * sizeof(float), sizeof(float));
+                    const float normalized = value > 0.f ? std::min(value, 1.f) : 0.f;
+                    preview[target + c] = static_cast<uint8_t>(normalized * 255.f + 0.5f);
+                }
+                continue;
+            }
             preview[target] = pixels[source + (bgr ? 2 : 0)];
             preview[target + 1] = pixels[source + 1];
             preview[target + 2] = pixels[source + (bgr ? 0 : 2)];
@@ -281,6 +299,7 @@ SaveResult Game::requestSave(SaveRequest request) {
         request.slot = *slot;
     }
     request.requestId = _nextSaveRequestId++;
+    request.queuedAtTick = tickCount();
     _pendingSave = std::move(request);
     SaveResult result;
     result.status = SaveStatus::Accepted;
@@ -312,6 +331,21 @@ SaveResult Game::requestAutoSave() {
 
 void Game::processPendingSave() {
     if (!_pendingSave) return;
+    // A companion's item spell may already have consumed its charge. Wait
+    // for the effect to settle instead of dropping or replaying the cast.
+    // Never let an outgoing module transition carry a save into the next area.
+    if (_nextModule.empty() && !isPaused() && _pendingSave->kind != SaveKind::Auto &&
+        tickCount() - _pendingSave->queuedAtTick < 600) {
+        for (const auto &member : _party.members()) {
+            if (!member.creature) continue;
+            for (const auto &action : member.creature->actions()) {
+                if (!action || action->isCompleted() || action->isCancelled() ||
+                    action->type() != ActionType::UseTalentOnObject) continue;
+                const auto &sub = static_cast<const UseTalentOnObjectAction &>(*action).subAction();
+                if (sub && sub->type() == ActionType::CastSpellAtObject) return;
+            }
+        }
+    }
     auto request = std::move(*_pendingSave);
     _pendingSave.reset();
     _atStableSavePoint = true;

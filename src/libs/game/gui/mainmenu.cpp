@@ -843,14 +843,31 @@ void BadgePanel::render(Game &_game, ServicesView &_services, const Presentation
         float scale = std::min(size / float(font->height()), maxWidth / std::max(1.f,font->measure(str)));
         font->render(str,glm::vec3(x*s,y*s,0),color,TextGravity::RightCenter,scale*s);
     };
-    auto cup = [&](float x,float y,float z,glm::vec3 c) {
-        auto stripe = [&](float left,float top,float a,float b) { rect(x+left*z,y+top*z,a*z,b*z,c); };
-        stripe(5,1,16,3); stripe(6,4,14,7); stripe(8,11,10,3); stripe(11,14,4,5);
-        stripe(7,19,12,2); stripe(5,21,16,2);
-        for (int i : {0,1}) {
-            float left = 1.f + i*18;
-            stripe(left,3,6,2); stripe(1+i*22,5,2,4); stripe(left+1,9,5,2);
+    auto pixelIcon = [&](float x,float y,float z,glm::vec3 color,const char *const *rows,int count) {
+        // Snap shared edges once to physical pixels, including fractional HUD scales.
+        float unit=std::max(1.f,std::round(2*z*s))/s;
+        x=std::round(x*s)/s; y=std::round(y*s)/s;
+        for(int j=0;j<count;++j) {
+            for(int i=0;rows[j][i];) {
+                if(rows[j][i]!='#'){++i;continue;}
+                int start=i;
+                while(rows[j][i]=='#')++i;
+                rect(x+start*unit,y+j*unit,(i-start)*unit,unit,color);
+            }
         }
+    };
+    auto cup = [&](float x,float y,float z,glm::vec3 c) {
+        static constexpr const char *rows[]={
+            "..#########..","#############","#..#######..#","#..#######..#",
+            ".###########.","....#####....",".....###.....","......#......",
+            "......#......","....#####....","...#######..."};
+        pixelIcon(x,y,z,c,rows,11);
+    };
+    auto mystery = [&](float x,float y,glm::vec3 c) {
+        static constexpr const char *rows[]={
+            ".#####.","#######","##...##",".....##","....###","..####.",
+            "..##...",".......","..##..."};
+        pixelIcon(x,y,1.5f,c,rows,9);
     };
     g.context.withDepthTestMode(DepthTestMode::None,[&] {
         g.context.withBlendMode(BlendMode::Normal,[&] {
@@ -926,7 +943,7 @@ void BadgePanel::render(Game &_game, ServicesView &_services, const Presentation
                 rect(l,t,409,56,earned?glm::vec3(.055f,.17f,.155f):glm::vec3(.03f,.105f,.115f));
                 rect(l,t,2,56,accent);
                 if (earned) cup(l+15,t+19,1,accent);
-                else if (hidden) text(l+21,t+30,27,24,"?",accent);
+                else if (hidden) mystery(l+17,t+16,accent);
                 else {
                     rect(l+19,t+18,16,16,muted); rect(l+22,t+21,10,12,{.03f,.105f,.115f});
                     rect(l+16,t+27,22,15,muted); rect(l+25,t+31,4,7,{.03f,.105f,.115f});

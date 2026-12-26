@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <map>
 
 #include "reone/net/bytes.h"
 
@@ -472,6 +473,10 @@ bool isClientMessage(MessageType type) {
     case MessageType::GuestCharacter:
     case MessageType::MiniGameControl:
     case MessageType::ChatSend:
+    case MessageType::MenuActivity:
+    case MessageType::DialogueVote:
+    case MessageType::AidRequest:
+    case MessageType::ExchangeRequest:
     case MessageType::PingSend:
     case MessageType::Steer:
         return true;
@@ -503,6 +508,11 @@ bool isHostMessage(MessageType type) {
     case MessageType::BenchView:
     case MessageType::MiniGameState:
     case MessageType::ChatMessage:
+    case MessageType::PartyJournal:
+    case MessageType::PartyActivity:
+    case MessageType::VotePrompt:
+    case MessageType::AidState:
+    case MessageType::ExchangeView:
     case MessageType::PingMarker:
     case MessageType::ReputationTable:
     case MessageType::MapState:
@@ -522,6 +532,14 @@ std::optional<MessageType> peekType(const std::vector<uint8_t> &bytes) {
     bool chat = value >= static_cast<uint8_t>(MessageType::ChatSend) && value <= static_cast<uint8_t>(MessageType::PingMarker);
     bool factions = value == static_cast<uint8_t>(MessageType::ReputationTable);
     bool control = value == static_cast<uint8_t>(MessageType::Steer) || value == static_cast<uint8_t>(MessageType::MapState);
+    if (value == static_cast<uint8_t>(MessageType::PartyJournal) || value == static_cast<uint8_t>(MessageType::MenuActivity) || value == static_cast<uint8_t>(MessageType::PartyActivity))
+        return static_cast<MessageType>(value);
+    if (value == static_cast<uint8_t>(MessageType::DialogueVote) || value == static_cast<uint8_t>(MessageType::VotePrompt))
+        return static_cast<MessageType>(value);
+    if (value == static_cast<uint8_t>(MessageType::AidRequest) || value == static_cast<uint8_t>(MessageType::AidState))
+        return static_cast<MessageType>(value);
+    if (value == static_cast<uint8_t>(MessageType::ExchangeRequest) || value == static_cast<uint8_t>(MessageType::ExchangeView))
+        return static_cast<MessageType>(value);
     if (!completeness && !chat && !factions && !control && (value < static_cast<uint8_t>(MessageType::Hello) || value > static_cast<uint8_t>(MessageType::Events))) {
         return std::nullopt;
     }
@@ -588,6 +606,15 @@ const char *messageTypeName(MessageType type) {
         return "ping_send";
     case MessageType::PingMarker:
         return "ping_marker";
+    case MessageType::MenuActivity: return "menu_activity";
+    case MessageType::PartyJournal: return "party_journal";
+    case MessageType::PartyActivity: return "party_activity";
+    case MessageType::DialogueVote: return "dialogue_vote";
+    case MessageType::VotePrompt: return "vote_prompt";
+    case MessageType::AidRequest: return "aid_request";
+    case MessageType::AidState: return "aid_state";
+    case MessageType::ExchangeRequest: return "exchange_request";
+    case MessageType::ExchangeView: return "exchange_view";
     case MessageType::ReputationTable:
         return "reputation_table";
     case MessageType::Steer:
@@ -1265,7 +1292,7 @@ bool decode(const std::vector<uint8_t> &bytes, Notice &out) {
     }
     uint8_t kind = r.u8();
     out.text = r.str();
-    if (!finish(r) || kind > static_cast<uint8_t>(NoticeKind::ReaderMessage)) return false;
+    if (!finish(r) || kind > static_cast<uint8_t>(NoticeKind::RoomLoop)) return false;
     const bool popup = kind == static_cast<uint8_t>(NoticeKind::Document) || kind == static_cast<uint8_t>(NoticeKind::ReaderMessage);
     if (popup) {
         if (!validUtf8(out.text)) return false;
@@ -1624,6 +1651,13 @@ std::vector<uint8_t> encode(const SharedInventory &m) {
         w.str(item.resref);
         w.u16(item.stack);
         w.u8(item.flags);
+        w.i32(item.nameRef);
+        w.u32(item.baseCost);
+        w.u8(item.model);
+    }
+    if (m.components || m.chemicals) {
+        w.u32(m.components);
+        w.u32(m.chemicals);
     }
     return w.take();
 }
@@ -1646,10 +1680,18 @@ bool decode(const std::vector<uint8_t> &bytes, SharedInventory &out) {
         item.resref = r.str();
         item.stack = r.u16();
         item.flags = r.u8();
+        item.nameRef = r.i32();
+        item.baseCost = r.u32();
+        item.model = r.u8();
         if (!r.ok() || item.id == 0 || item.stack == 0 || !validResRef(item.resref) || (item.flags & ~kInventoryUsable)) {
             return false;
         }
         out.items.push_back(std::move(item));
+    }
+    out.components = out.chemicals = 0;
+    if (r.remaining()) {
+        out.components = r.u32();
+        out.chemicals = r.u32();
     }
     return finish(r);
 }
@@ -1688,6 +1730,8 @@ std::vector<uint8_t> encode(const CharacterSheet &m) {
         w.str(entry.resref);
         w.u32(entry.upgrades);
         w.i16(entry.modelVariation);
+        w.i32(entry.nameRef);
+        w.u32(entry.baseCost);
         for (auto row : entry.upgradeSlots) {
             w.i32(row);
         }
@@ -1752,6 +1796,8 @@ bool decode(const std::vector<uint8_t> &bytes, CharacterSheet &out) {
         entry.resref = r.str();
         entry.upgrades = r.u32();
         entry.modelVariation = r.i16();
+        entry.nameRef = r.i32();
+        entry.baseCost = r.u32();
         for (auto &row : entry.upgradeSlots) {
             row = r.i32();
             if (row < -1 || row > INT16_MAX) {
@@ -1838,13 +1884,23 @@ std::vector<uint8_t> encode(const GuestCharacter &m) {
     const bool nativeSlots = std::any_of(m.items.begin(), m.items.end(), [](const auto &item) {
         return item.upgradeSlots.has_value();
     });
-    w.u8(m.profileId ? 3 : nativeSlots ? 2 : 1);
+    const bool templates = std::any_of(m.items.begin(), m.items.end(), [](const auto &item) {
+        return item.baseCost.has_value();
+    });
+    w.u8(templates ? 4 : m.profileId ? 3 : nativeSlots ? 2 : 1);
     w.i32(m.components);
     w.i32(m.chemicals);
     for (const auto &item : m.items) {
         w.u32(item.upgrades);
         w.i16(item.modelVariation);
-        if (nativeSlots || m.profileId) {
+        if (templates) {
+            w.boolean(item.baseCost.has_value());
+            if (item.baseCost) {
+                w.i32(item.nameRef);
+                w.u32(*item.baseCost);
+            }
+        }
+        if (templates || nativeSlots || m.profileId) {
             w.boolean(item.upgradeSlots.has_value());
             if (item.upgradeSlots) {
                 for (auto row : *item.upgradeSlots) {
@@ -1853,7 +1909,7 @@ std::vector<uint8_t> encode(const GuestCharacter &m) {
             }
         }
     }
-    if (m.profileId) {
+    if (templates || m.profileId) {
         w.u64(m.profileId);
     }
     return w.take();
@@ -1929,7 +1985,7 @@ bool decode(const std::vector<uint8_t> &bytes, GuestCharacter &out) {
     }
     if (r.ok() && r.remaining() > 0) {
         const auto version = r.u8();
-        if (version < 1 || version > 3) {
+        if (version < 1 || version > 4) {
             return false;
         }
         out.components = r.i32();
@@ -1939,6 +1995,10 @@ bool decode(const std::vector<uint8_t> &bytes, GuestCharacter &out) {
             item.modelVariation = r.i16();
             if (!r.ok() || item.modelVariation < -1 || item.modelVariation > 1000) {
                 return false;
+            }
+            if (version == 4 && r.boolean()) {
+                item.nameRef = r.i32();
+                item.baseCost = r.u32();
             }
             if (version >= 2 && r.boolean()) {
                 item.upgradeSlots.emplace();
@@ -1950,9 +2010,9 @@ bool decode(const std::vector<uint8_t> &bytes, GuestCharacter &out) {
                 }
             }
         }
-        if (version == 3) {
+        if (version >= 3) {
             out.profileId = r.u64();
-            if (!out.profileId) return false;
+            if (version == 3 && !out.profileId) return false;
         }
         if (!r.ok() || out.components < 0 || out.chemicals < 0) {
             return false;
@@ -2560,8 +2620,267 @@ bool decode(const std::vector<uint8_t> &bytes, ChatMessage &out) {
     return finish(r);
 }
 
+std::vector<uint8_t> encode(const PartyJournal &m) {
+    auto w = begin(MessageType::PartyJournal);
+    if (m.quests.size() > 1024) return {};
+    w.u32(m.generation);
+    w.str(m.pinned);
+    w.u16(static_cast<uint16_t>(m.quests.size()));
+    for (const auto &q : m.quests) {
+        w.str(q.plotId);
+        w.i32(q.state);
+        w.u8(q.completed ? 1 : 0);
+    }
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, PartyJournal &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::PartyJournal)) return false;
+    PartyJournal board;
+    board.generation = r.u32();
+    board.pinned = r.str();
+    auto count = r.u16();
+    if (!board.generation || count > 1024 || board.pinned.size() > 128) return false;
+    bool validPin = board.pinned.empty();
+    std::map<std::string, bool> seen;
+    for (int i = 0; i < count; ++i) {
+        auto id = r.str();
+        auto state = r.i32();
+        auto completed = r.u8();
+        if (id.empty() || id.size() > 128 || completed > 1 || !seen.emplace(id, true).second) return false;
+        if (id == board.pinned && !completed) validPin = true;
+        board.quests.push_back({std::move(id), state, completed != 0});
+    }
+    if (!validPin || !finish(r)) return false;
+    out = std::move(board);
+    return true;
+}
+
+std::vector<uint8_t> encode(const MenuActivity &m) {
+    auto w = begin(MessageType::MenuActivity);
+    w.u32(m.generation);
+    w.u8(static_cast<uint8_t>(m.menu));
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, MenuActivity &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::MenuActivity)) return false;
+    out.generation = r.u32();
+    out.menu = static_cast<Activity>(r.u8());
+    return finish(r) && out.generation && out.menu <= Activity::LevelUp;
+}
+
+std::vector<uint8_t> encode(const PartyActivity &m) {
+    auto w = begin(MessageType::PartyActivity);
+    w.u32(m.generation);
+    w.u8(static_cast<uint8_t>(m.actors.size()));
+    for (auto &[id, activity] : m.actors) {
+        w.u32(id);
+        w.u8(static_cast<uint8_t>(activity));
+    }
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, PartyActivity &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::PartyActivity)) return false;
+    out.generation = r.u32();
+    auto count = r.u8();
+    if (!out.generation || count > kMaxPartyEntries) return false;
+    out.actors.clear();
+    for (int i = 0; i < count; ++i) {
+        auto id = r.u32();
+        auto activity = static_cast<Activity>(r.u8());
+        if (!id || activity == Activity::Idle || activity > Activity::Terminal ||
+            !out.actors.emplace(id, activity).second) return false;
+    }
+    return finish(r);
+}
+
+std::vector<uint8_t> encode(const DialogueVote &m) {
+    auto w = begin(MessageType::DialogueVote);
+    w.u32(m.round);
+    w.u8(m.choice);
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, DialogueVote &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::DialogueVote)) return false;
+    out.round = r.u32();
+    out.choice = r.u8();
+    return finish(r) && out.round && out.choice && out.choice <= kMaxReplies;
+}
+
+std::vector<uint8_t> encode(const VotePrompt &m) {
+    auto w = begin(MessageType::VotePrompt);
+    w.u32(m.round);
+    w.u32(m.fingerprint);
+    w.u8(m.choice);
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, VotePrompt &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::VotePrompt)) return false;
+    out.round = r.u32();
+    out.fingerprint = r.u32();
+    out.choice = r.u8();
+    return finish(r) && out.choice <= kMaxReplies &&
+           (out.round ? out.fingerprint != 0 : !out.fingerprint && !out.choice);
+}
+
+std::vector<uint8_t> encode(const AidRequest &m) {
+    auto w = begin(MessageType::AidRequest);
+    w.u32(m.target);
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, AidRequest &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::AidRequest)) return false;
+    out.target = r.u32();
+    return finish(r);
+}
+
+std::vector<uint8_t> encode(const AidState &m) {
+    auto w = begin(MessageType::AidState);
+    w.u32(m.helper);
+    w.u32(m.target);
+    w.u8(m.percent);
+    w.u8(static_cast<uint8_t>(m.result));
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, AidState &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::AidState)) return false;
+    out.helper = r.u32();
+    out.target = r.u32();
+    out.percent = r.u8();
+    out.result = static_cast<AidResult>(r.u8());
+    return finish(r) && out.helper && out.target && out.helper != out.target &&
+           out.percent <= 100 && out.result <= AidResult::Busy;
+}
+
+std::vector<uint8_t> encode(const ExchangeRequest &m) {
+    auto w = begin(MessageType::ExchangeRequest);
+    w.u8(static_cast<uint8_t>(m.action));
+    w.u32(m.token);
+    w.u32(m.peer);
+    w.u32(m.credits);
+    w.u32(static_cast<uint32_t>(m.items.size()));
+    for (auto pick : m.items) {
+        w.u32(pick.id);
+        w.u16(pick.quantity);
+    }
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, ExchangeRequest &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::ExchangeRequest)) return false;
+    out = {};
+    out.action = static_cast<ExchangeAction>(r.u8());
+    out.token = r.u32();
+    out.peer = r.u32();
+    out.credits = r.u32();
+    auto n = r.u32();
+    if (out.action > ExchangeAction::Cancel || n > 3 || out.credits > 10000000) return false;
+    for (uint32_t i = 0; i < n; ++i) {
+        auto id = r.u32();
+        auto quantity = r.u16();
+        if (!id || !quantity || out.action != ExchangeAction::Offer ||
+            std::any_of(out.items.begin(), out.items.end(), [id](auto pick) { return pick.id == id; })) return false;
+        out.items.push_back({id, quantity});
+    }
+    return finish(r);
+}
+
+std::vector<uint8_t> encode(const ExchangeView &m) {
+    auto w = begin(MessageType::ExchangeView);
+    w.u8(static_cast<uint8_t>(m.phase));
+    w.u32(m.token);
+    w.u32(m.wallet);
+    w.u32(m.mine);
+    w.u32(m.theirs);
+    w.u8(m.locked);
+    w.u8(m.accepted);
+    w.str(m.partner);
+    for (auto rows : {&m.rows, &m.incoming}) {
+        w.u32(static_cast<uint32_t>(rows->size()));
+        for (auto &row : *rows) {
+            w.u32(row.id);
+            w.str(row.label);
+            w.i32(row.nameRef);
+            w.u16(row.quantity);
+            w.str(row.icon);
+            if (rows == &m.incoming) {
+                w.i32(row.descriptionRef);
+                w.u32(static_cast<uint32_t>(row.details.size()));
+                for (auto &line : row.details) w.str(line);
+                w.u8(static_cast<uint8_t>(row.fit));
+                if (row.fit != ExchangeFit::None) {
+                    w.str(row.equippedName);
+                    w.i32(row.equippedRef);
+                    for (int32_t delta : row.bonusDelta) w.i32(delta);
+                }
+            }
+        }
+    }
+    return w.take();
+}
+
+bool decode(const std::vector<uint8_t> &bytes, ExchangeView &out) {
+    ByteReader r(bytes, kMaxStringBytes);
+    if (!expect(r, MessageType::ExchangeView)) return false;
+    out = {};
+    out.phase = static_cast<ExchangePhase>(r.u8());
+    out.token = r.u32();
+    out.wallet = r.u32();
+    out.mine = r.u32();
+    out.theirs = r.u32();
+    out.locked = r.u8() != 0;
+    out.accepted = r.u8() != 0;
+    out.partner = r.str();
+    if (out.phase > ExchangePhase::Unavailable || !validUtf8(out.partner) || !validText(out.partner)) return false;
+    for (auto rows : {&out.rows, &out.incoming}) {
+        auto n = r.u32();
+        if (n > (rows == &out.rows ? kMaxInventoryItems : 3)) return false;
+        for (uint32_t i = 0; i < n; ++i) {
+            ExchangeRow row {r.u32(), r.str(), r.i32(), r.u16()};
+            if (!r.ok() || row.label.empty() || !validText(row.label) || !validUtf8(row.label)) return false;
+            row.icon = r.str();
+            if (!row.icon.empty() && !validResRef(row.icon)) return false;
+            if (rows == &out.incoming) {
+                row.descriptionRef = r.i32();
+                auto count = r.u32();
+                if (row.descriptionRef < -1 || count > 48) return false;
+                for (uint32_t j = 0; j < count; ++j) {
+                    auto line = r.str();
+                    if (!r.ok() || !validText(line) || !validUtf8(line)) return false;
+                    row.details.push_back(std::move(line));
+                }
+                row.fit = static_cast<ExchangeFit>(r.u8());
+                if (row.fit > ExchangeFit::Incompatible) return false;
+                if (row.fit != ExchangeFit::None) {
+                    row.equippedName = r.str();
+                    row.equippedRef = r.i32();
+                    if (!validUtf8(row.equippedName) || !validText(row.equippedName) || row.equippedRef < -1) return false;
+                    for (auto &delta : row.bonusDelta) delta = r.i32();
+                }
+            }
+            rows->push_back(std::move(row));
+        }
+    }
+    return finish(r);
+}
+
 std::vector<uint8_t> encode(const PingSend &m) {
     auto w = begin(MessageType::PingSend);
+    w.u8(static_cast<uint8_t>(m.kind));
     writeVec3(w, m.position);
     w.u32(m.target);
     return w.take();
@@ -2576,6 +2895,8 @@ bool decode(const std::vector<uint8_t> &bytes, PingSend &out) {
         return false;
     }
     out = PingSend();
+    out.kind = static_cast<PingKind>(r.u8());
+    if (out.kind > PingKind::Interact) return false;
     out.position = readVec3(r);
     out.target = r.u32();
     return finish(r) && validCoordinate(out.position);
@@ -2583,6 +2904,7 @@ bool decode(const std::vector<uint8_t> &bytes, PingSend &out) {
 
 std::vector<uint8_t> encode(const PingMarker &m) {
     auto w = begin(MessageType::PingMarker);
+    w.u8(static_cast<uint8_t>(m.kind));
     w.u32(m.sender);
     w.str(m.name);
     w.u8(m.colour);
@@ -2599,6 +2921,8 @@ bool decode(const std::vector<uint8_t> &bytes, PingMarker &out) {
         return false;
     }
     out = PingMarker();
+    out.kind = static_cast<PingKind>(r.u8());
+    if (out.kind > PingKind::Interact) return false;
     out.sender = r.u32();
     out.name = r.str();
     out.colour = r.u8();

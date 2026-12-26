@@ -43,23 +43,33 @@ TEST(TxiReader, should_load_txi) {
     EXPECT_FLOAT_EQ(features.spacingR, 0.015625f);
 }
 
-// Found by fuzzing: a value that is not a number escaped as std::invalid_argument,
-// a key with no value read past the token list, and a huge coordinate count was
-// handed to vector::reserve.
-TEST(TxiReader, should_reject_a_value_that_is_not_a_number) {
+// A bad scalar can be skipped. An invalid coordinate would shift every
+// subsequent glyph and must invalidate the entire table.
+TEST(TxiReader, rejects_metadata_with_only_an_invalid_number) {
     auto txiBytes = std::string("spacingr zzz\n");
     auto txi = MemoryInputStream(txiBytes);
     auto reader = TxiReader();
 
-    EXPECT_THROW(reader.load(txi), ValidationException);
+    EXPECT_FALSE(reader.load(txi));
+    EXPECT_FLOAT_EQ(reader.features().spacingR, 0.0f);
 }
 
-TEST(TxiReader, should_reject_a_key_without_a_value) {
+TEST(TxiReader, rejects_metadata_with_only_a_missing_value) {
     auto txiBytes = std::string("fps\n");
     auto txi = MemoryInputStream(txiBytes);
     auto reader = TxiReader();
 
-    EXPECT_THROW(reader.load(txi), ValidationException);
+    EXPECT_FALSE(reader.load(txi));
+    EXPECT_EQ(reader.features().fps, 0);
+}
+
+TEST(TxiReader, keeps_valid_fields_on_both_sides_of_bad_scalar_values) {
+    std::string bytes = "spacingr 0.25\nfps\nspacingr bad\nfps 12\n";
+    MemoryInputStream stream(bytes);
+    TxiReader reader;
+    ASSERT_TRUE(reader.load(stream, "partial.txi"));
+    EXPECT_FLOAT_EQ(reader.features().spacingR, 0.25f);
+    EXPECT_EQ(reader.features().fps, 12);
 }
 
 TEST(TxiReader, should_reject_a_coordinate_line_with_too_few_components) {
@@ -76,6 +86,12 @@ TEST(TxiReader, should_not_size_an_allocation_from_a_coordinate_count) {
     auto lowerBytes = std::string("lowerrightcoords -5\n");
     auto lower = MemoryInputStream(lowerBytes);
 
-    EXPECT_NO_THROW(TxiReader().load(upper));
-    EXPECT_NO_THROW(TxiReader().load(lower));
+    TxiReader upperReader;
+    EXPECT_THROW(upperReader.load(upper), ValidationException);
+    EXPECT_TRUE(upperReader.features().upperLeftCoords.empty());
+    EXPECT_LE(upperReader.features().upperLeftCoords.capacity(), 4096u);
+    TxiReader lowerReader;
+    EXPECT_NO_THROW(lowerReader.load(lower));
+    EXPECT_TRUE(lowerReader.features().lowerRightCoords.empty());
+    EXPECT_EQ(lowerReader.features().lowerRightCoords.capacity(), 0u);
 }

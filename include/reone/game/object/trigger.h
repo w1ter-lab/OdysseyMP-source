@@ -104,6 +104,7 @@ public:
     bool isTrap() const { return isTrapTrigger() && _trapFlag != 0; }
     TrapFields trapFields() const;
     Faction faction() const { return _faction; }
+    void setTrapFaction(Faction faction) { _faction = faction; }
     uint32_t trapCreatorId() const { return _creatorId; }
     /** Trap centre: the trigger position plus the mean of its geometry points. */
     glm::vec3 trapCenter() const;

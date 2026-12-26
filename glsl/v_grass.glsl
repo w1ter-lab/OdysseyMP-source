@@ -29,6 +29,18 @@ void main() {
                             up * aPosition.y * uGrassQuadSize.y,
                         1.0);
 
+    if (uWorldAmbientColor.w == 2.0) {
+        vec2 base = uGrassClusters[gl_InstanceID].positionVariant.xy;
+        float seed = fract(sin(dot(base,vec2(12.37,7.53)))*1763.5);
+        float clump = sin(dot(base, vec2(.52,.38)));
+        float size = (.96 + .42*seed + .18*clump) * (1.-smoothstep(.65*uGrassRadius,uGrassRadius,length(clusterToCamera)));
+        float t = uWaterTime * .09817477; // continuous at 64s wrap
+        float sway = sin(dot(base,vec2(.75,.31))-t*23.)*.058 +
+                     sin(dot(base,vec2(1.7,-.8))-t*43.+seed)*.023;
+        fragPosWorld.xyz += (size-1.) * (right*aPosition.x*uGrassQuadSize.x +
+                                          up*aPosition.y*uGrassQuadSize.y);
+        fragPosWorld.xy += vec2(1.,.36)*sway*size*aPosition.y*aPosition.y;
+    }
     gl_Position = uProjection * uView * fragPosWorld;
 
     fragNormalWorld = cross(right, up);

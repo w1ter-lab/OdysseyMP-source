@@ -18,6 +18,10 @@
 #include "reone/game/gui/ingame/journal.h"
 
 #include "reone/game/game.h"
+#include "reone/game/coopsession.h"
+#include "reone/resource/parser/gff/gui.h"
+#include "reone/resource/provider/gffs.h"
+#include <cstdlib>
 #include "reone/resource/strings.h"
 
 #include <boost/algorithm/string.hpp>
@@ -92,8 +96,55 @@ void JournalMenu::onGUILoaded() {
 
     _controls.LB_ITEMS->setSelectionMode(ListBox::SelectionMode::OnClick);
     _controls.LB_ITEMS->setOnItemClick([this](const std::string &plotId) {
+        _selectedPlot = plotId;
         refreshEntryText(plotId);
+        refreshTrackButton();
     });
+    if (!isTSL()) return;
+    auto gff = _presentationResources.gffs.get(_resRef, resource::ResType::Gui);
+    if (!gff) return;
+    for (auto copy : resource::generated::parseGUI(*gff).CONTROLS) {
+        if (copy.TAG != "BTN_EXIT") continue;
+        copy.TAG = "BTN_TRACK_QUEST";
+        copy.EXTENT.LEFT += copy.EXTENT.WIDTH + 12;
+        copy.EXTENT.WIDTH += copy.EXTENT.WIDTH / 2;
+        auto button = _gui->newControl(gui::ControlType::Button, copy.TAG);
+        if (!button) return;
+        button->load(copy);
+        _track.reset(static_cast<Button *>(button.release()));
+        _gui->addControlToFront(_track, gui::IGUI::ControlCoordinates::Authored);
+        enableK2ButtonBodyFill(_track);
+        _track->setVisible(false);
+        _track->setOnClick([this]() {
+            auto *coop = _game.coop();
+            if (coop && coop->isHost() && !_showCompleted) {
+                coop->toggleObjective(_selectedPlot);
+                refresh();
+            }
+        });
+        break;
+    }
+}
+
+void JournalMenu::update(float dt) {
+    GameGUI::update(dt);
+    auto *coop = _game.coop();
+    if (isTSL() && coop && coop->hasLobbyRules() && _journalRevision != coop->journalRevision()) refresh();
+}
+
+void JournalMenu::refreshTrackButton() {
+    if (!_track) return;
+    auto *coop = _game.coop();
+    const bool show = coop && coop->hasLobbyRules() && !_showCompleted;
+    _track->setVisible(show);
+    if (!show) return;
+    const auto *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
+    const bool ru = language && std::string_view(language) == "ru";
+    const bool pinned = !_selectedPlot.empty() && coop->partyJournal().pinned == _selectedPlot;
+    _track->setDisabled(!coop->isHost() || _selectedPlot.empty());
+    _track->setTextMessage(!coop->isHost() ? (ru ? u8"Цель выбирает хост" : "Host selects the objective")
+        : pinned ? (ru ? u8"Снять цель группы" : "Untrack party objective")
+                 : (ru ? u8"Назначить целью группы" : "Track for party"));
 }
 
 JournalMenu::Filter JournalMenu::nextK1Sort(Filter filter) {
@@ -182,7 +233,11 @@ void JournalMenu::refresh() {
     Journal &journal = _game.journal();
     std::vector<Row> rows;
     int received = 0;
-    for (const auto &quest : journal.quests()) {
+    auto *coop = _game.coop();
+    const bool shared = isTSL() && coop && coop->hasLobbyRules();
+    _journalRevision = shared ? coop->journalRevision() : 0;
+    const auto pinned = shared ? coop->partyJournal().pinned : std::string();
+    auto add = [&](const auto &quest, bool completed) {
         Row row;
         row.plotId = quest.plotId;
         row.name = journal.getQuestName(quest.plotId);
@@ -194,22 +249,46 @@ void JournalMenu::refresh() {
             row.planetId = category->planetId;
         }
         row.received = received++;
-        row.completed = journal.isCompleted(quest.plotId);
+        row.completed = completed;
         rows.push_back(std::move(row));
+    };
+    if (shared && coop->isClient()) {
+        for (const auto &quest : coop->partyJournal().quests) add(quest, quest.completed);
+    } else {
+        for (const auto &quest : journal.quests()) add(quest, journal.isCompleted(quest.plotId));
     }
+    const bool follow = _selectedPlot.empty() || (shared && coop->isClient() &&
+        _selectedPlot == _lastPinned && !pinned.empty());
+    const auto wanted = shared ? (follow ? pinned : _selectedPlot) : std::string();
+    _lastPinned = pinned;
+    _selectedPlot.clear();
+    int index = 0;
     for (auto &row : arrange(std::move(rows), _filter, _showCompleted)) {
         ListBox::Item item;
         item.tag = row.plotId;
-        item.text = std::move(row.name);
+        item.text = row.plotId == pinned ? "[*] " + row.name : std::move(row.name);
+        if (row.plotId == wanted) _selectedPlot = wanted;
         _controls.LB_ITEMS->addItem(std::move(item));
+        if (row.plotId == wanted) _controls.LB_ITEMS->setSelectedItemIndex(index);
+        ++index;
     }
+    if (!_selectedPlot.empty()) refreshEntryText(_selectedPlot);
+    refreshTrackButton();
 }
 
 void JournalMenu::refreshEntryText(const std::string &plotId) {
     _controls.LBL_ITEM_DESCRIPTION->clearItems();
 
     Journal &journal = _game.journal();
-    std::string text(journal.getEntryText(plotId, journal.getEntryState(plotId)));
+    int state = journal.getEntryState(plotId);
+    auto *coop = _game.coop();
+    if (isTSL() && coop && coop->isClient() && coop->hasLobbyRules()) {
+        const auto &quests = coop->partyJournal().quests;
+        auto it = std::find_if(quests.begin(), quests.end(), [&](const auto &q) { return q.plotId == plotId; });
+        if (it == quests.end()) return;
+        state = it->state;
+    }
+    std::string text(journal.getEntryText(plotId, state));
     if (!text.empty()) {
         _controls.LBL_ITEM_DESCRIPTION->addTextLinesAsItems(text);
     }

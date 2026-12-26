@@ -18,6 +18,7 @@
 #include "reone/game/action/startconversation.h"
 
 #include "commonactions.h"
+#include <boost/algorithm/string/predicate.hpp>
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
 
@@ -120,8 +121,14 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
         }
         const bool run = !_playerOrder || !isa<Placeable>(*_objectToConverse) ||
             shouldRunToInteraction(*creatureActor, destination, kMaxConversationDistance);
+        // a_attspch1..6 address the PC from an off-map radio stand-in.
+        // Walking to the PC fails after the trigger has latched its local.
+        const bool mineComlink = !_playerOrder && actor.tag() == "atton" &&
+            boost::iequals(_dialogResRef, "102atton") && _game.isTSL() &&
+            _game.module() && _game.module()->name() == "102per" &&
+            _objectToConverse == _game.party().player();
         bool reached =
-            _ignoreStartRange ||
+            _ignoreStartRange || mineComlink ||
             (talkRange > kMaxConversationDistance &&
              glm::distance(creatureActor->position(), destination) <= talkRange) ||
             creatureActor->navigateTo(destination, run, talkRange, dt);
@@ -156,7 +163,9 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
     //      * otherwise the caller owns it when the caller has a Conversation.
     //        This is the common NPC-starts-dialogue-with-the-PC shape, where the
     //        target is the party member.
-    //      * otherwise fall back to the target's Conversation if it has one.
+    //      * only cinematic requests can fall back to a party listener's
+    //        personal dialogue. A blank computer request (e.g. a_compdlg on
+    //        a locked door) must not start a conversation with the solo lead.
     //
     // Keyed only on party membership and Conversation presence, so it is generic
     // (it does not depend on whether the PC/leader happens to have a
@@ -164,6 +173,14 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
     std::shared_ptr<Object> dialogOwner;
     if (!_dialogResRef.empty()) {
         dialogOwner = actorPtr;
+        // Cutaways queued on the PC still run scripts as their original speaker.
+        if (!_playerOrder && _objectToConverse && _game.module() &&
+            ((_dialogResRef == "851dem" && _objectToConverse->tag() == "zuka" && _game.module()->name() == "851nih") ||
+             (_dialogResRef == "506kreia" && _objectToConverse->tag() == "kreia" && _game.module()->name() == "506ond") ||
+             ((_dialogResRef == "atrend2" || _dialogResRef == "atrruncs") &&
+              _objectToConverse->tag() == "atris" && _game.module()->name() == "262tel"))) {
+            dialogOwner = _objectToConverse;
+        }
     } else {
         bool targetHasConversation =
             _objectToConverse && !_objectToConverse->conversation().empty();
@@ -175,7 +192,18 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
             dialogOwner = _objectToConverse;
         } else if (callerHasConversation) {
             dialogOwner = actorPtr;
-        } else if (targetHasConversation) {
+        } else if (targetHasConversation && _conversationType != resource::ConversationType::Computer) {
+            // In the tomb a_mira_talk sends an empty request from the silent
+            // fake_mira anchor to the squad leader. Mira cannot have her
+            // personal Ebon Hawk conversation with herself. Preserve named
+            // scenes and any replacement dialog supplied on the anchor.
+            if (targetIsPartyMember && actor.tag() == "fake_mira" &&
+                _objectToConverse->tag() == "mira" && _game.module() &&
+                _game.module()->name() == "411dxn") {
+                cancel(self, actor);
+                complete();
+                return;
+            }
             dialogOwner = _objectToConverse;
         }
     }
@@ -211,6 +239,14 @@ void StartConversationAction::execute(std::shared_ptr<Action> self, Object &acto
                   LogChannel::Conversation);
         }
         _objectToConverse->clearAllActions();
+    }
+    // Visquis queues the survivor's cutscene as he dies. His body decays
+    // mid-dialogue and cannot reliably queue a_start_kreend afterwards.
+    // Let the surviving actor own the scene and its delayed continuation.
+    if (_game.isTSL() && actor.tag() == "visquis" && _objectToConverse &&
+        ((_dialogResRef == "miraend" && _objectToConverse->tag() == "mira") ||
+         (_dialogResRef == "hanend" && _objectToConverse->tag() == "hanharr"))) {
+        dialogOwner = _objectToConverse;
     }
     _game.startDialog(dialogOwner, _dialogResRef.empty() ? dialogOwner->conversation() : _dialogResRef,
                       _fadeDialog);

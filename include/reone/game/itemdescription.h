@@ -17,6 +17,7 @@
 
 #pragma once
 
+#include <array>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,10 @@ namespace game {
 
 class Item;
 struct ServicesView;
+
+// Defense, attack, deflection, min/max damage, six abilities and three unconditional saves.
+using EquipmentBonuses = std::array<int, 14>;
+EquipmentBonuses equipmentBonuses(const Item &item, ServicesView &services);
 
 std::vector<std::string> buildItemDescriptionLines(const Item &item, ServicesView &services);
 std::string joinItemDescriptionLines(const std::vector<std::string> &lines);

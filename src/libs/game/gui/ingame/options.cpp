@@ -237,7 +237,7 @@ void OptionsMenu::update(float dt) {
         if (session && session->isHost()) {
             caption = russian ? u8"Лобби" : "Manage Lobby";
             caption += " " + std::to_string(1 + session->players().size()) +
-                       (session->freeMode() ? "/8" : "/3");
+                       ("/"+std::to_string(session->lobbyCapacity()));
         } else if (session && session->isClient()) {
             caption = russian ? u8"Кооп-сессия" : "Co-op Session";
         }

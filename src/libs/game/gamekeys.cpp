@@ -21,6 +21,7 @@
 #include "reone/game/action/switchweapons.h"
 
 #include "reone/game/coopsession.h"
+#include "reone/game/pingwheel.h"
 #include "reone/game/gui/confirmpopup.h"
 #include "reone/resource/di/services.h"
 #include "reone/resource/strings.h"
@@ -91,6 +92,29 @@ void Game::loadUserSettings() {
              _options.audio.soundVolume % _options.audio.movieVolume));
 }
 
+graphics::GraphicsOptions Game::graphicsForSettings(const UserSettings &s) const {
+    const auto &launch = _launchOptions;
+    auto gfx = _options.graphics;
+    gfx.grass = s.getBool("optgraphics.CB_GRASS", launch.grass);
+    gfx.shadows = s.getBool("optgraphics.CB_SHADOWS", launch.shadows);
+    gfx.vsync = s.getBool("optgraphicsadv.CB_VSYNC", launch.vsync);
+    // Enhanced preset features (Options > Graphics > Advanced); unset keys
+    // keep the launch values, so with no settings the look is unchanged.
+    const auto &launchGfx = launch.graphics;
+    gfx.bloom = s.getBool(kGraphicsBloomSetting, launchGfx.bloom);
+    gfx.gtao = s.getBool(kGraphicsAOSetting, launchGfx.gtao);
+    gfx.softShadows = s.getBool(kGraphicsSoftShadowsSetting, launchGfx.softShadows);
+    gfx.sharpen = s.getBool(kGraphicsSharpenSetting, launchGfx.sharpen);
+    for (const auto &toggle : graphics::graphicsFeatureToggles()) {
+        gfx.*toggle.field = s.getBool(graphicsFeatureSetting(toggle.settingTag), launchGfx.*toggle.field);
+    }
+    gfx.shadowResolution = s.getBool(kGraphicsHiResShadowsSetting, launchGfx.shadowResolution > 2048) ? std::max(4096, launchGfx.shadowResolution) : std::min(2048, launchGfx.shadowResolution);
+    int aa = std::clamp(s.getInt(kGraphicsAntiAliasingSetting, static_cast<int>(graphics::antiAliasing(launchGfx))), 0, 3);
+    graphics::setAntiAliasing(gfx, static_cast<graphics::AntiAliasing>(aa));
+    gfx.anisotropicFiltering = std::clamp(s.getInt(kGraphicsAnisotropySetting, launchGfx.anisotropicFiltering), 0, 4);
+    return gfx;
+}
+
 void Game::applyUserSettings(bool save) {
     auto &s = _userSettings;
     const auto &launch = _launchOptions;
@@ -105,28 +129,12 @@ void Game::applyUserSettings(bool save) {
     _options.game.clientDifficulty = static_cast<uint8_t>(
         std::clamp(s.getInt("gameplay.difficulty", launch.difficulty), 0, 2));
 
-    _options.graphics.grass = s.getBool("optgraphics.CB_GRASS", launch.grass);
-    _options.graphics.shadows = s.getBool("optgraphics.CB_SHADOWS", launch.shadows);
-    _options.graphics.vsync = s.getBool("optgraphicsadv.CB_VSYNC", launch.vsync);
     _options.game.smartCompanions = s.getBool(kSmartCompanionsSetting, launch.smartCompanions);
     _options.game.cameos = s.getBool(kCameosSettingName, true);
 
-    // Enhanced preset features (Options > Graphics > Advanced); unset keys
-    // keep the launch values, so with no settings the look is unchanged.
     auto &gfx = _options.graphics;
-    const auto &launchGfx = launch.graphics;
     int previousAnisotropy = gfx.anisotropicFiltering;
-    gfx.bloom = s.getBool(kGraphicsBloomSetting, launchGfx.bloom);
-    gfx.gtao = s.getBool(kGraphicsAOSetting, launchGfx.gtao);
-    gfx.softShadows = s.getBool(kGraphicsSoftShadowsSetting, launchGfx.softShadows);
-    gfx.sharpen = s.getBool(kGraphicsSharpenSetting, launchGfx.sharpen);
-    for (const auto &toggle : graphics::graphicsFeatureToggles()) {
-        gfx.*toggle.field = s.getBool(graphicsFeatureSetting(toggle.settingTag), launchGfx.*toggle.field);
-    }
-    gfx.shadowResolution = s.getBool(kGraphicsHiResShadowsSetting, launchGfx.shadowResolution > 2048) ? std::max(4096, launchGfx.shadowResolution) : std::min(2048, launchGfx.shadowResolution);
-    int aa = std::clamp(s.getInt(kGraphicsAntiAliasingSetting, static_cast<int>(graphics::antiAliasing(launchGfx))), 0, 3);
-    graphics::setAntiAliasing(gfx, static_cast<graphics::AntiAliasing>(aa));
-    gfx.anisotropicFiltering = std::clamp(s.getInt(kGraphicsAnisotropySetting, launchGfx.anisotropicFiltering), 0, 4);
+    gfx = graphicsForSettings(s);
     if (gfx.anisotropicFiltering != previousAnisotropy) {
         _services.resource.textures.applyAnisotropy();
     }
@@ -332,7 +340,7 @@ bool Game::dispatchKeyAction(KeyAction action) {
         if (!_coop) {
             return false;
         }
-        pingAtCursor();
+        beginPing(false);
         return true;
     default:
         // Bound but not acted on yet (Quickload): design note p1_ui.
@@ -387,13 +395,34 @@ bool Game::handleChatInput(const input::Event &event) {
     }
 }
 
-bool Game::pingAtCursor() {
+bool Game::finishPing(bool mouse) {
+    auto &wheel = pingWheel();
+    if (mouse != wheel.mouse || !wheel.active(_coop.get(), _module)) return false;
+    const auto held = wheel;
+    wheel = {};
+    if (_movie || _screen != Screen::InGame || isPopupVisible() || _chatInput.isOpen()) return true;
+    const auto &o = options().graphics;
+    auto kind = net::PingKind::Point;
+    if (held.open(_coop.get())) {
+        kind = held.choice(_cursorPosition, o.width, o.height);
+        if (kind == net::PingKind::Point) return true;
+    }
+    _coop->pingAt(held.point, held.target, kind);
+    return true;
+}
+
+bool Game::beginPing(bool mouse) {
     if (!_coop || !_module || !_module->area()) {
         return false;
     }
+    auto &wheel = pingWheel();
+    if (wheel.active(_coop.get(), _module)) return true;
+    wheel = {_coop, _module, _cursorPosition, {}, 0, _coop->chatNow(), mouse};
     auto area = _module->area();
     if (auto *object = area->getObjectAt(_cursorPosition.x, _cursorPosition.y)) {
-        return _coop->pingAt(object->position(), object->id());
+        wheel.point = object->position();
+        wheel.target = object->id();
+        return true;
     }
     // The ground under the cursor: the camera ray meets the leader's height,
     // then the walkmesh gives the elevation there.
@@ -422,7 +451,8 @@ bool Game::pingAtCursor() {
             }
         }
     }
-    return _coop->pingAt(point, 0);
+    wheel.point = point;
+    return true;
 }
 
 } // namespace game

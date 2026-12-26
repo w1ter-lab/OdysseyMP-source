@@ -62,6 +62,26 @@ protected:
 
 } // namespace
 
+TEST_F(StartupSettingsTest, graphics_defaults_preview_preserves_live_settings) {
+    auto &live = _game->userSettings();
+    EXPECT_FALSE(live.getBool(kEnvironmentSetting, true));
+    live.setBool(kEnvironmentSetting, true);
+    live.setBool(kGraphicsBloomSetting, false);
+    live.setInt(kGraphicsAnisotropySetting, 4);
+    startUp();
+    auto draft = live;
+    draft.erase(kEnvironmentSetting);
+    draft.erase(kGraphicsBloomSetting);
+    draft.setInt(kGraphicsAnisotropySetting, 1);
+    auto preview = _game->graphicsForSettings(draft);
+    EXPECT_FALSE(draft.getBool(kEnvironmentSetting, true));
+    EXPECT_TRUE(preview.bloom);
+    EXPECT_EQ(1, preview.anisotropicFiltering);
+    EXPECT_TRUE(live.getBool(kEnvironmentSetting, false));
+    EXPECT_FALSE(gfx().bloom);
+    EXPECT_EQ(4, gfx().anisotropicFiltering);
+}
+
 TEST_F(StartupSettingsTest, gameplay_defaults_apply_at_startup) {
     ASSERT_FALSE(gameOptions().smartCompanions);
     startUp();

@@ -279,6 +279,13 @@ public:
     // Death handling (SetIsDestroyable). Defaults: destroyable, raiseable,
     // not selectable when dead.
     bool isDestroyable() const { return _destroyable; }
+    // A disconnected guest already went through death. Restore the pose
+    // without firing death scripts, XP awards or inventory drops again.
+    void restoreFallenGuest() {
+        _currentHitPoints = 0;
+        _dead = true;
+        _animDirty = true;
+    }
     bool isRaiseable() const { return _raiseable; }
     void setRaiseable(bool raiseable) { _raiseable = raiseable; }
     bool isSelectableWhenDead() const { return _selectableWhenDead; }
@@ -758,6 +765,7 @@ public:
     ActionType getLastAttackAction() const { return _lastAttackAction; }
     int getLastForcePower() const { return _lastForcePower; }
     bool wasLastForcePowerSuccessful() const { return _lastForcePowerSuccess; }
+    uint64_t lastDamageTick() const { return _lastDamageEventTick; }
     int lastDamageTotal() const { return _lastDamageTotal; }
     uint32_t blockingCreature() const {
         auto blocker = _blockingCreature.resolve();

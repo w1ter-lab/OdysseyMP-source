@@ -35,6 +35,31 @@ using namespace coopstyle;
 
 namespace {
 
+struct LobbyRows {
+    std::vector<CoopSession::PlayerSummary> players;
+    std::vector<CoopSession::ReservedSeat> held;
+    std::vector<CoopSession::Presence> nearby;
+    int occupied,available,visibleSlots,rowCount,rowGap,rowHeight;
+    LobbyRows(const CoopSession &s,int height) : players(s.players()),held(s.reservedSeats()) {
+        int pad=std::max(8,height/25);
+        occupied=int(players.size())+1;
+        available=std::max(0,s.lobbyCapacity()-occupied-int(held.size()));
+        visibleSlots=s.freeMode()?std::min(1,available):available;
+        if (s.isClient()) {
+            nearby=s.presences();
+            std::sort(nearby.begin(),nearby.end(),[](const auto &a,const auto &b){
+                if ((a.colour==0)!=(b.colour==0)) return a.colour==0;
+                if (a.own!=b.own) return a.own;
+                return a.name<b.name;
+            });
+            occupied=int(nearby.size());
+            visibleSlots=0;
+        }
+        rowCount=std::max(1,occupied+int(held.size())+visibleSlots);
+        rowGap=rowCount>5?pad/3:pad/2;
+        rowHeight=std::min(height/6,(height-height/10-height/8-2*pad-(rowCount-1)*rowGap)/rowCount);
+    }
+};
 bool russianCoop() {
     const auto *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
     return language && std::string_view(language) == "ru";
@@ -42,6 +67,24 @@ bool russianCoop() {
 
 void setCoopCaption(Control &control, resource::ResourceServices &resources, const std::string &text) {
     static const std::pair<std::string_view, const char *> captions[] = {
+        {"Mute chat and markers",u8"Отключить чат и метки"},
+        {"Allow chat and markers",u8"Включить чат и метки"},
+        {"Remove player",u8"Исключить игрока"},
+        {"Confirm removal",u8"Подтвердить исключение"},
+        {"Release seat",u8"Освободить место"},
+        {"More settings", u8"Другие настройки"},
+        {"Guest pause", u8"Пауза для гостей"},
+        {"New players", u8"Вход новых игроков"},
+        {"Host-led preset", u8"Набор «Ведёт хост»"},
+        {"Team preset", u8"Набор «Команда»"},
+        {"Session Settings", u8"Настройки сессии"},
+        {"Join code", u8"Код подключения"},
+        {"Player limit", u8"Лимит игроков"},
+        {"Enemy scaling", u8"Сложность по числу игроков"},
+        {"Area transitions", u8"Переходы между зонами"},
+        {"Dialogue votes", u8"Голосование за ответы"},
+        {"Save defaults", u8"Сохранить для новых игр"},
+        {"Saved", u8"Сохранено"},
         {"Join by IP:port", u8"Подключиться по IP"},
         {"Join a game", u8"Подключиться к игре"},
         {"Type or paste the join code:", u8"Введите код подключения"},
@@ -216,6 +259,7 @@ void CoopMenu::onGUILoaded() {
 
 void CoopMenu::open() {
     _open = true;
+    _rulesOpen = _rulesSaved = _codesOpen = false;
     _shownLayout.clear();
     _shownText.clear();
     refresh();
@@ -269,7 +313,7 @@ void CoopMenu::layout(const std::string &key, std::vector<std::pair<std::string,
         }
         if (i < buttons.size()) {
             const auto &caption = buttons[i].first;
-            const bool destructive = caption == "End session" || caption == "Stop hosting" || caption == "Exit Midnight Signal";
+            const bool destructive = caption == "Confirm removal" || caption == "End session" || caption == "Stop hosting" || caption == "Exit Midnight Signal";
             if (_controls.LB_DESC) {
                 const auto list = _controls.LB_DESC->authoredExtent();
                 auto rect = button->authoredExtent();
@@ -301,7 +345,10 @@ void CoopMenu::layout(const std::string &key, std::vector<std::pair<std::string,
     if (_controls.BTN_BACK) {
         setCoopCaption(*_controls.BTN_BACK, _services.resource, back);
         _controls.BTN_BACK->setOnClick([this]() {
-            if (currentView() == View::Connecting) {
+            if (_rulesOpen || _codesOpen) {
+                if (_rulesOpen==2) _rulesOpen=1; else _rulesOpen=_codesOpen=false;
+                _shownLayout.clear();
+            } else if (currentView() == View::Connecting) {
                 leave(); // Cancel: stop trying
             } else {
                 close();
@@ -334,7 +381,7 @@ void CoopMenu::showLobby(const CoopSession &session, bool steam, const std::stri
     }
     const bool ru = russianCoop();
     const auto players = session.players();
-    const int available = std::max(0, (session.freeMode() ? 8 : 3) - 1 - static_cast<int>(players.size()));
+    const int available = std::max(0, session.lobbyCapacity() - 1 - static_cast<int>(players.size()));
     std::vector<ListBox::Item> rows;
     std::vector<std::shared_ptr<graphics::Texture>> portraits;
     std::string text;
@@ -348,7 +395,7 @@ void CoopMenu::showLobby(const CoopSession &session, bool steam, const std::stri
     };
 
     ListBox::Item title;
-    const int capacity = session.freeMode() ? 8 : 3;
+    const int capacity = session.lobbyCapacity();
     title.text = std::string(session.freeMode() ? "Story+" : "Story") + (steam ? "  /  Steam" : "")
         + "  /  " + std::to_string(capacity - available) + " / " + std::to_string(capacity);
     title.textColor = glm::vec3(0.52f, 0.91f, 0.84f);
@@ -490,6 +537,82 @@ void CoopMenu::refresh() {
     auto view = currentView();
     _view = view;
     auto prompts = this->prompts();
+    using Actions = std::vector<std::pair<std::string,std::function<void()>>>;
+    auto *current=_game.coop();
+    bool rules=current && current->hasLobbyRules() && (view==View::Hosting || view==View::Playing);
+    auto addRules=[&](Actions &actions) {
+        if (rules) actions.push_back({"Session Settings",[this]{_rulesOpen=true; _rulesSaved=false;}});
+    };
+    if (!rules) _rulesOpen=_codesOpen=false;
+    if (_rulesOpen>=3) {
+        const auto id=_selectedGuest;
+        auto players=current->players();
+        auto seats=current->reservedSeats();
+        auto selected=[id](const auto &p){return p.clientId==id;};
+        auto found=std::find_if(players.begin(),players.end(),selected);
+        if (current->isHost() && found!=players.end()) {
+            if (_rulesOpen==3) {
+                bool muted=current->chatPolicy().isMuted(found->name);
+                layout(muted?"guest-muted":"guest-actions",{
+                    {"Remove player",[this]{_rulesOpen=4;}},
+                    {muted?"Allow chat and markers":"Mute chat and markers",[this,id,muted] {
+                        auto *s=_game.coop();
+                        if (!s || !s->isHost() || !s->hasLobbyRules() || _selectedGuest!=id) return;
+                        for (const auto &player:s->players()) if (player.clientId==id) {
+                            s->chatMute(player.name,!muted);
+                            break;
+                        }
+                    }}},"Back");
+            } else layout("guest-confirm",{{"Cancel",[this]{clearLobbySelection();}},
+                {"Confirm removal",[this,id]{
+                    if (auto *s=_game.coop();s && s->hasLobbyRules() && _selectedGuest==id) s->kick(id);
+                    clearLobbySelection();
+                }}},"Back");
+            return;
+        }
+        if (_rulesOpen==5 && std::any_of(seats.begin(),seats.end(),selected)) {
+            layout("seat",{{"Release seat",[this,id]{
+                if (auto *s=_game.coop();s && _selectedGuest==id) s->releaseSeat(id);
+                clearLobbySelection();
+            }}},"Back");
+            return;
+        }
+        clearLobbySelection();
+    }
+    if (_rulesOpen==2 && current->isHost()) {
+        Actions actions;
+        int index=4;
+        for (auto label:{"Guest pause","New players","Host-led preset","Team preset"}) {
+            actions.push_back({label,[this,index]{
+                if (auto *s=_game.coop()) s->changeLobbyRule(index);
+                _rulesSaved=false;
+            }});
+            ++index;
+        }
+        actions.push_back({_rulesSaved?"Saved":"Save defaults",[this]{
+            if (auto *s=_game.coop()) _rulesSaved=s->saveLobbyRules();
+        }});
+        layout(_rulesSaved?"extra-saved":"extra",std::move(actions),"Back");
+        showText("");
+        return;
+    }
+    if (_rulesOpen) {
+        Actions actions;
+        if (current->isHost()) {
+            int index=0;
+            for (auto label:{"Player limit","Enemy scaling","Area transitions","Dialogue votes"}) {
+                actions.push_back({label,[this,index]{
+                    if (auto *s=_game.coop()) s->changeLobbyRule(index);
+                    _rulesSaved=false;
+                }});
+                ++index;
+            }
+            actions.push_back({"More settings",[this]{_rulesOpen=2;}});
+        }
+        layout(current->isHost()?(_rulesSaved?"rules-saved":"rules-host"):"rules-client",std::move(actions),"Back");
+        showText("");
+        return;
+    }
     if (_game.coopDefaults().steam) {
         auto joinFriend = [this]() {
             if (!net::openSteamFriends()) _game.showMessageBox("Steam Friends could not be opened. Check that Steam is running and the Steam Overlay is enabled for KOTOR II.");
@@ -505,11 +628,15 @@ void CoopMenu::refresh() {
             std::vector<std::pair<std::string, std::function<void()>>> buttons {
                 {"Invite Friends", [this] { inviteFriends(); }}, {"Join a friend", joinFriend} };
             if (_place == Place::InGame) buttons.push_back({"Save Checkpoint", [this] { saveCheckpoint(); }});
+            addRules(buttons);
             buttons.push_back({_game.hostingMidnightSignal() ? "Exit Midnight Signal" : "End session", [this] { leave(); }});
             layout(_place == Place::InGame ? "steam-host-checkpoint" : "steam-host-menu", std::move(buttons), "Close");
             showLobby(*session, true);
         } else {
-            layout("steam-client-join", {{"Join a friend", joinFriend}, {"Leave session", [this] { leave(); }}}, "Close");
+            Actions actions {{"Join a friend",joinFriend}};
+            addRules(actions);
+            actions.push_back({"Leave session",[this]{leave();}});
+            layout(rules?"steam-client-rules":"steam-client-join",std::move(actions),"Close");
             showText(session->joinProgress() == CoopSession::JoinProgress::Joined ? (russianCoop() ? u8"\u041f\u043e\u0434\u043a\u043b\u044e\u0447\u0435\u043d\u043e \u043a \u0445\u043e\u0441\u0442\u0443 \u0447\u0435\u0440\u0435\u0437 Steam." : "Connected to the host through Steam.") : connectingText());
         }
         return;
@@ -539,7 +666,7 @@ void CoopMenu::refresh() {
     case View::Hosting: {
         bool online = _game.coop()->onlineStatus().online;
         std::vector<std::pair<std::string, std::function<void()>>> buttons;
-        if (_place == Place::MainMenu) {
+        if (_place == Place::MainMenu && !_codesOpen) {
             buttons.push_back({"New Game", [this]() {
                                    auto action = _newGame;
                                    close();
@@ -555,7 +682,9 @@ void CoopMenu::refresh() {
                                    }
                                }});
         }
-        if (online) {
+        if (online && rules && !_codesOpen) {
+            buttons.push_back({"Join code",[this]{_codesOpen=true;}});
+        } else if (online) {
             buttons.push_back({"Copy code", [this]() { copyCode(); }});
             buttons.push_back({"New code", [this]() {
                                    if (auto *coop = _game.coop()) {
@@ -563,6 +692,12 @@ void CoopMenu::refresh() {
                                    }
                                }});
         }
+        if (online && rules && _codesOpen) {
+            layout("codes",std::move(buttons),"Back");
+            showLobby(*_game.coop(),false,hostText());
+            break;
+        }
+        addRules(buttons);
         if (_place == Place::InGame) {
             buttons.push_back(nameTagsButton());
             buttons.push_back({"Save Checkpoint", [this] { saveCheckpoint(); }});
@@ -577,10 +712,15 @@ void CoopMenu::refresh() {
         layout("connecting", {{"Cancel", [this]() { leave(); }}}, "Cancel");
         showText(connectingText());
         break;
-    case View::Playing:
-        layout("client-game-" + std::string(_game.coopNameTags() ? "tags" : "notags"), {nameTagsButton(), {"Leave the game", [this]() { leave(); }}}, "Close");
+    case View::Playing: {
+        Actions actions;
+        addRules(actions);
+        actions.push_back(nameTagsButton());
+        actions.push_back({"Leave the game",[this]{leave();}});
+        layout("client-game-" + std::string(_game.coopNameTags() ? "tags" : "notags")+(rules?"-rules":""),std::move(actions),"Close");
         showText("You are playing in the host's game. Leave the game to go back to the main menu.");
         break;
+    }
     }
 }
 
@@ -668,6 +808,12 @@ void CoopMenu::leave() {
     _endRequested = true;
 }
 
+void CoopMenu::clearLobbySelection() {
+    _selectedGuest=0;
+    _rulesOpen=0;
+    _shownLayout.clear();
+}
+
 bool CoopMenu::handle(const input::Event &event) {
     if (!_open) {
         return false;
@@ -704,12 +850,39 @@ bool CoopMenu::handle(const input::Event &event) {
         return _entryGUI->handle(event);
     }
     if (event.type == input::EventType::KeyDown && event.key.code == input::KeyCode::Escape) {
-        if (currentView() == View::Connecting) {
+        if (_rulesOpen || _codesOpen) {
+            if (_rulesOpen==2) _rulesOpen=1; else _rulesOpen=_codesOpen=false;
+            _shownLayout.clear();
+        } else if (currentView() == View::Connecting) {
             leave();
         } else {
             close();
         }
         return true;
+    }
+    if (_view==View::Hosting && (!_rulesOpen || _rulesOpen>=3) && !_codesOpen &&
+        event.type==input::EventType::MouseButtonDown && event.button.button==input::MouseButton::Left &&
+        _controls.LB_DESC && _game.coop() && _game.coop()->hasLobbyRules()) {
+        auto r=_controls.LB_DESC->extent();
+        LobbyRows rows(*_game.coop(),r.height);
+        int pad=std::max(8,r.height/25);
+        int y=event.button.y-r.top-r.height/10-pad;
+        int stride=rows.rowHeight+rows.rowGap;
+        if (event.button.x>=r.left+pad && event.button.x<r.left+r.width-pad && y>=stride &&
+            stride>0 && y%stride<rows.rowHeight) {
+            size_t i=y/stride-1;
+            if (i<rows.players.size()+rows.held.size()) {
+                clearLobbySelection();
+                if (i<rows.players.size()) {
+                    _selectedGuest=rows.players[i].clientId;
+                    _rulesOpen=3;
+                } else {
+                    _selectedGuest=rows.held[i-rows.players.size()].clientId;
+                    _rulesOpen=5;
+                }
+                return true;
+            }
+        }
     }
     GameGUI::handle(event);
     return true; // the screen is modal while open
@@ -744,13 +917,69 @@ void CoopMenu::update(float dt) {
     }
 }
 
+void CoopMenu::renderRules() {
+    auto s=_game.coop();
+    if (!s || !_controls.LB_DESC || !_controls.LBL_TITLE || !_controls.BTN_BACK || !_controls.buttons[0]) return;
+    auto font=_services.resource.fonts.get("fb_cyrillic");
+    if (!font) font=_controls.LBL_TITLE->text().font;
+    if (!font) return;
+    bool ru=russianCoop();
+    auto body=_controls.LB_DESC->extent();
+    auto title=_controls.LBL_TITLE->extent();
+    auto first=_controls.buttons[0]->extent();
+    int pad=body.height/25, step=body.height/8;
+    LobbyPainter p(_game,_services,*font,body.height/420.f);
+    p.frame(title,kLobbyPanel);
+    p.text(ru?"Настройки сессии":"Session Settings",inset(title,pad/2),1.6f);
+    p.text(s->freeMode()?"Story+":"Story",{title.left+title.width-7*pad,title.top,6*pad,title.height},1.2f,kLobbySecondary,true);
+    ControlRect right {first.left-pad/2,body.top,first.width+pad,body.height};
+    p.frame(body,kLobbyPanel);
+    p.frame(right,kLobbyPanel);
+    p.text(ru?"Правила лобби":"Lobby rules",{body.left+pad,body.top,body.width-2*pad,step},1.35f);
+    const char *names[] = {ru?"Игроков вместе с хостом":"Players including host",ru?"Динамическая сложность":"Enemy scaling",
+        ru?"Кто начинает переход":"Who can initiate travel",ru?"Голоса за реплики":"Dialogue suggestions",
+        ru?"Пауза для гостей":"Guest pause",ru?"Вход новых игроков":"New players"};
+    auto toggle=[&](bool on){return on?(ru?"Вкл.":"On"):(ru?"Выкл.":"Off");};
+    std::string values[]={std::to_string(s->lobbyCapacity()),toggle(s->lobbyScaling()),
+        s->lobbyHostExits()?(ru?"Только хост":"Host only"):(ru?"Все":"Everyone"),toggle(s->lobbyVoting()),toggle(s->lobbyGuestPause()),
+        s->lobbyClosed()?(ru?"Закрыт":"Closed"):(ru?"Открыт":"Open")};
+    for (int i=0;i<6;++i) {
+        int y=body.top+step+i*body.height/9;
+        int height=body.height/11;
+        p.frame({body.left+pad,y,body.width-2*pad,height},kLobbyCard);
+        p.text(names[i],{body.left+pad*3/2,y,body.width*3/5,height},1.08f,kLobbySecondary);
+        p.text(values[i],{body.left+body.width*2/3,y,body.width/3-pad*3/2,height},1.06f,kLobbyGold,true);
+    }
+    const char *hint=_rulesOpen==2?
+        (ru?"Оба набора включают сложность и голоса. В «Команде» гости могут ставить паузу и начинать переходы.":
+            "Both presets enable scaling and votes. Team also allows guests to pause and start travel."):
+        (ru?"Гости могут снять свою паузу. Хост выбирает ответ в диалоге и может снять любую паузу.":
+            "Guests can resume their own pause. The host chooses dialogue replies and can resume any pause.");
+    p.paragraph(hint,{body.left+pad,body.top+body.height*4/5,body.width-pad*2,body.height/5},.94f);
+    p.text(s->isHost()?(ru?"Изменить":"Change rules"):(ru?"Просмотр":"View only"),
+        {right.left+pad,right.top,right.width-2*pad,step},1.3f);
+    if (s->isHost()) {
+        for (auto &button:_controls.buttons) if (button && button->isVisible()) p.button(*button);
+        p.paragraph(_rulesOpen==2?(ru?"Закрытый вход действует только до конца сессии.":"Closing to new players lasts for this session only."):
+            (ru?"Правила действуют сразу. Сохранение — в других настройках.":"Changes apply now. Save defaults under More settings."),
+            {right.left+pad,right.top+step*6+step/2,right.width-2*pad,step+step/2-pad/3},.94f);
+    } else {
+        p.paragraph(ru?"Только хост может менять правила. Здесь вы увидите все изменения.":
+            "Only the host can change these rules. Updates appear here automatically.",
+            {right.left+pad,right.top+step+pad,right.width-2*pad,step*5},1.08f);
+    }
+    p.button(*_controls.BTN_BACK);
+}
+
 void CoopMenu::render() {
     if (!_open) {
         return;
     }
     GameGUI::render();
-    const auto *session = _game.coop();
-    if (_view == View::Hosting && session && session->isHost() &&
+    if (_rulesOpen==1 || _rulesOpen==2) { renderRules(); return; }
+    auto *session = _game.coop();
+    const bool guestView=session && session->isClient() && session->hasLobbyRules() && _view==View::Playing;
+    if (session && (guestView || (_view == View::Hosting && session->isHost())) &&
         _controls.LB_DESC && _controls.LBL_TITLE && _controls.BTN_BACK && _controls.buttons[0]) {
         auto font = _services.resource.fonts.get("fb_cyrillic");
         if (!font) font = _controls.LBL_TITLE->text().font;
@@ -765,15 +994,8 @@ void CoopMenu::render() {
             const ControlRect actions {first.left - pad / 2, roster.top, first.width + pad, roster.height};
             const bool ru = russianCoop();
             const bool steam = _game.coopDefaults().steam;
-            const auto players = session->players();
-            const int capacity = session->freeMode() ? 8 : 3;
-            const int occupied = static_cast<int>(players.size()) + 1;
-            const int available = std::max(0, capacity - occupied);
-            const int visibleSlots = session->freeMode() ? std::min(1, available) : available;
-            const int rowCount = occupied + visibleSlots;
-            const int rowGap = rowCount > 5 ? pad / 3 : pad / 2;
-            const int rowHeight = std::min(roster.height / 6,
-                (roster.height - section - footer - 2 * pad - (rowCount - 1) * rowGap) / rowCount);
+            const int capacity=session->lobbyCapacity();
+            const auto [players,held,nearby,occupied,available,visibleSlots,rowCount,rowGap,rowHeight]=LobbyRows(*session,roster.height);
             LobbyPainter painter(_game, _services, *font, roster.height / 420.0f);
 
             painter.frame(title, kLobbyPanel);
@@ -782,7 +1004,8 @@ void CoopMenu::render() {
             if (!steam) {
                 transport = session->onlineStatus().online ? (ru ? "Онлайн" : "Online") : (ru ? "По IP" : "Direct IP");
             }
-            const std::string population = std::to_string(occupied) + " / " + std::to_string(capacity) +
+            const int myPing=guestView?session->hostPingMs():-1;
+            const std::string population = guestView ? (myPing<0?"—":std::to_string(myPing)+(ru?" мс":" ms")) : std::to_string(occupied) + " / " + std::to_string(capacity) +
                 (ru ? u8" игроков" : " players");
             const int badgeWidth = title.width / 9;
             int badgeX = title.left + title.width - pad - (3 * badgeWidth + pad);
@@ -798,13 +1021,19 @@ void CoopMenu::render() {
                 painter.frame(panel, kLobbyPanel);
                 painter.rect({panel.left + pad, panel.top + section, panel.width - 2 * pad, 1}, kLobbyLine);
             }
-            painter.text(ru ? u8"Игроки" : "Players", {roster.left + pad, roster.top, roster.width - 2 * pad, section}, 1.4f);
-            painter.text(ru ? u8"Управление лобби" : "Lobby Actions",
+            painter.text(guestView?(ru?"Игроки в локации":"Players in this area"):(ru ? u8"Игроки" : "Players"), {roster.left + pad, roster.top, roster.width - 2 * pad, section}, 1.4f);
+            std::string heading=ru?"Управление лобби":"Lobby Actions";
+            if (guestView) heading=ru?"Действия":"Actions";
+            if (_rulesOpen>=3) {
+                for (auto &p:players) if (p.clientId==_selectedGuest) heading=p.name;
+                for (auto &p:held) if (p.clientId==_selectedGuest) heading=p.name;
+            }
+            painter.text(heading,
                          {actions.left + pad, actions.top, actions.width - 2 * pad, section}, 1.4f);
             ControlRect card {roster.left + pad, roster.top + section + pad, roster.width - 2 * pad, rowHeight};
             auto playerCard = [&](std::string_view account, const std::shared_ptr<Creature> &character,
-                                  std::string_view status, bool host, bool empty) {
-                painter.frame(card, empty ? kLobbyPanel : kLobbyCard, kLobbyLine);
+                                  std::string_view status, bool host, bool empty, uint32_t id=0) {
+                painter.frame(card, empty ? kLobbyPanel : kLobbyCard, id && _rulesOpen>=3 && id==_selectedGuest?kLobbyGold:kLobbyLine);
                 const int portraitSize = std::max(1, card.height - 8);
                 painter.portrait(character ? character->portrait() : nullptr,
                                  {card.left + 6, card.top + 4, portraitSize, portraitSize}, host);
@@ -813,10 +1042,12 @@ void CoopMenu::render() {
                 const int textWidth = card.left + card.width - pad - statusWidth - textLeft;
                 const std::string_view name = character && !character->name().empty() ? std::string_view(character->name()) : account;
                 const bool showAccount = name != account && !account.empty();
-                painter.text(name, {textLeft, card.top, textWidth, showAccount ? card.height * 3 / 5 : card.height},
+                // In a full party the account is the unambiguous selection target.
+                const bool accountFirst=showAccount && rowCount>5;
+                painter.text(accountFirst ? account : name, {textLeft, card.top, textWidth, showAccount ? card.height * 3 / 5 : card.height},
                              rowCount > 5 ? 1.0f : 1.35f);
                 if (showAccount) {
-                    painter.text(account, {textLeft, card.top + card.height / 2, textWidth, card.height / 2}, 0.9f, kLobbySecondary);
+                    painter.text(accountFirst ? name : account, {textLeft, card.top + card.height / 2, textWidth, card.height / 2}, 0.9f, kLobbySecondary);
                 }
                 if (!status.empty()) {
                     const ControlRect badge {card.left + card.width - statusWidth - pad / 2,
@@ -826,15 +1057,30 @@ void CoopMenu::render() {
                 }
                 card.top += rowHeight + rowGap;
             };
+            for (const auto &person:nearby) {
+                auto actor=std::static_pointer_cast<Creature>(person.object);
+                auto account=person.name;
+                const auto prefix=actor->name()+" (";
+                if (account.rfind(prefix,0)==0 && account.back()==')')
+                    account=account.substr(prefix.size(),account.size()-prefix.size()-1);
+                const bool host=person.colour==0;
+                playerCard(account,actor,host?(ru?"Хост":"Host"):person.own?(ru?"Вы":"You"):"",host,false);
+            }
             const auto &hostName = _game.coopDefaults().playerName;
-            playerCard(hostName.empty() ? (ru ? u8"Вы" : "You") : hostName, _game.party().actualPlayer(),
+            if (!guestView) playerCard(hostName.empty() ? (ru ? u8"Вы" : "You") : hostName, _game.party().actualPlayer(),
                        ru ? u8"Хост" : "Host", true, false);
             for (const auto &player : players) {
                 auto character = player.characterId ? _game.getObjectById<Creature>(player.characterId) : nullptr;
                 const auto status = player.waiting ? (ru ? u8"На проверке" : "Awaiting approval") :
                     character ? (ru ? u8"В игре" : "In game") :
                     player.characterSelected ? (ru ? u8"Подключается" : "Joining") : (ru ? u8"Выбирает героя" : "Choosing character");
-                playerCard(player.name, character, status, false, false);
+                int ping=session->lobbyPing(player.clientId);
+                auto label=ping>=0 && character && !player.waiting ? std::to_string(ping)+(ru?" мс":" ms") : std::string(status);
+                if (session->hasLobbyRules() && session->chatPolicy().isMuted(player.name)) label=ru?"Без чата":"Muted";
+                playerCard(player.name, character, label, false, false,player.clientId);
+            }
+            for (const auto &seat:held) {
+                playerCard(seat.name,nullptr,std::to_string(seat.seconds)+(ru?" с":" s"),false,true,seat.clientId);
             }
             for (int i = 0; i < visibleSlots; ++i) {
                 playerCard(ru ? u8"Свободное место" : "Open slot", nullptr, {}, false, true);
@@ -845,9 +1091,24 @@ void CoopMenu::render() {
             painter.rect({roster.left + pad, footTop, footWidth, 1}, kLobbyLine);
             std::string slotText = available == 0 ? (ru ? u8"Лобби заполнено" : "Lobby full") :
                 (ru ? u8"Свободных мест: " : "Open slots: ") + std::to_string(available);
+            if (guestView) {
+                slotText=(ru?"В локации: ":"In this area: ")+std::to_string(occupied);
+                if (session->lobbyClosed()) slotText+=ru?"   ·   Вход закрыт":"   ·   Lobby closed";
+            } else if (session->hasLobbyRules()) {
+                if (session->lobbyClosed()) slotText=ru?"Вход закрыт":"Lobby closed";
+                if (!held.empty()) slotText+=(ru?"   Резерв: ":"   Reserved: ")+std::to_string(held.size());
+                if (occupied>1 || !held.empty()) slotText+=ru?"   ·   Выберите игрока":"   ·   Select a player";
+            }
+            if (_rulesOpen>=3) {
+                const char *help=_rulesOpen==5?(ru?"Другой игрок сможет занять это место.":"Another player will be able to take this seat."):
+                    _rulesOpen==4?(ru?"Исключить игрока без резерва места?":"Remove this player without reserving a seat?"):
+                    (ru?"При отключении место сохраняется на 90 секунд.":"On disconnect this seat is held for 90 seconds.");
+                painter.paragraph(help,{actions.left+pad,actions.top+actions.height/2,actions.width-2*pad,actions.height/4},1.f);
+            }
             painter.text(slotText, {roster.left + pad, footTop, footWidth, footer / 2}, 1.05f);
             auto details = checkpointText();
-            if (details.empty() && !steam) details = hostText();
+            if (guestView) details=ru?"Управлять участниками может только хост.":"Only the host can manage players.";
+            else if (details.empty() && !steam) details = hostText();
             const auto start = details.find_first_not_of("\r\n");
             if (start != std::string::npos) {
                 const auto end = details.find('\n', start);

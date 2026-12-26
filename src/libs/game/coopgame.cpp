@@ -36,6 +36,7 @@
 #include "reone/net/joincode.h"
 #include "reone/scene/graph.h"
 #include "reone/scene/graphs.h"
+#include "reone/system/exception/validation.h"
 #include "reone/system/logutil.h"
 #include "reone/system/randomutil.h"
 
@@ -53,18 +54,25 @@ void Game::restoreCoopLootFromSave() {
         return;
     }
     auto source = _services.resource.director.saveSlotDescriptor();
-    if (!source) {
-        return;
+    std::vector<uint8_t> guestBytes;
+    if (source) {
+        auto guestsPath = source->directory / kGuestCheckpointFile;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(guestsPath, ec)) {
+            if (std::filesystem::file_size(guestsPath) > 700000)
+                throw ValidationException("Co-op guest checkpoint is too large");
+            std::ifstream guests(guestsPath, std::ios::binary);
+            if (!guests) throw ValidationException("Cannot read co-op guest checkpoint");
+            guestBytes.assign(std::istreambuf_iterator<char>(guests), std::istreambuf_iterator<char>());
+            if (guests.bad()) throw ValidationException("Cannot read co-op guest checkpoint");
+        }
     }
-    // A save from before the ledger existed has no such file: an empty ledger.
-    auto guestsPath = source->directory / kGuestCheckpointFile;
-    if (std::filesystem::is_regular_file(guestsPath)) {
-        if (std::filesystem::file_size(guestsPath) > 700000) throw std::runtime_error("Guest checkpoint too large");
-        std::ifstream guests(guestsPath, std::ios::binary);
-        if (!guests) throw std::runtime_error("Cannot read guest checkpoint");
-        std::vector<uint8_t> bytes {std::istreambuf_iterator<char>(guests), std::istreambuf_iterator<char>()};
-        _coop->restoreGuestCheckpoint(bytes);
-    }
+    _coop->restoreGuestCheckpoint(guestBytes);
+
+    // Empty and legacy slots omit the ledger. Even a failed optional read
+    // must not retain claims from the timeline we just left.
+    _coop->lootLedger().clear();
+    if (!source) return;
     auto path = source->directory / CoopLootLedger::kSaveFileName;
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
@@ -1010,8 +1018,10 @@ std::shared_ptr<CoopSession> startCoopSession(Game &game, const CoopLaunch &laun
     info("Co-op: build " + config.build + "; K1 " + net::describeFingerprint(config.k1) +
          (config.k2.present ? "; K2 " + net::describeFingerprint(config.k2) : std::string()));
 
-    if (launch.role == CoopRole::Client && !game.options().game.configurationPath.empty()) {
-        config.rejoinStore = game.options().game.configurationPath.parent_path() / "coop_rejoin.json";
+    if (launch.role == CoopRole::Client) {
+        if (!game.options().game.configurationPath.empty()) {
+            config.rejoinStore = game.options().game.configurationPath.parent_path() / "coop_rejoin.json";
+        }
         config.sessionKey = !launch.code.empty() ? "code:" + launch.code : "addr:" + launch.address;
     }
     config.askToJoin = launch.askToJoin < 0 ? !game.options().graphics.headless : launch.askToJoin == 1;

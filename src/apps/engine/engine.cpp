@@ -139,6 +139,11 @@ void Engine::init() {
     imguiInit();
     imguiInitWindow(*_window);
 
+    // ERFs and override roots are mounted once, before Game loads its settings.
+    UserSettings startup;
+    startup.load(_options.game.configurationPath.parent_path() / UserSettings::kFilename);
+    _options.graphics.textureQuality = static_cast<TextureQuality>(std::clamp(
+        startup.getInt(kTexturePackSetting, static_cast<int>(_options.graphics.textureQuality)), 0, 2));
     _optionsView = _options.toView();
     GameProbe probe {_options.game.path};
     auto gameId = probe.probe();
@@ -157,7 +162,10 @@ void Engine::init() {
         engineRoots.k2OverrideRoots.push_back(std::filesystem::u8path(root));
     }
     for (const auto &root : _options.forceBondModRoots) {
-        engineRoots.k2OverrideRoots.push_back(std::filesystem::u8path(root));
+        auto path = std::filesystem::u8path(root);
+        if (path.lexically_normal() == (_options.executablePath.parent_path() / "Environment").lexically_normal() &&
+            !startup.getBool(kEnvironmentSetting, false)) continue;
+        engineRoots.k2OverrideRoots.push_back(path);
     }
     const char *roleplay = std::getenv("FORCEBOND_ROLEPLAY_MENU");
     if (gameId == resource::GameID::TSL && (!roleplay || std::string_view(roleplay) != "1")) {
@@ -485,8 +493,11 @@ int Engine::run() {
             updateForceBondStatus();
             if (!_options.graphics.headless && !_forceBondAdminOpen) {
                 auto *window = _window->sdlWindow();
-                if (_game->chatInput().isOpen() && !SDL_TextInputActive(window)) SDL_StartTextInput(window);
-                if (!_game->chatInput().isOpen() && SDL_TextInputActive(window) &&
+                const auto *coop = _game->coop();
+                bool typing = _game->chatInput().isOpen() || _game->itemSearchActive() || (coop && coop->exchangePanel().visible &&
+                    coop->exchangePanel().searching && _game->currentScreen()==game::Game::Screen::InGame);
+                if (typing && !SDL_TextInputActive(window)) SDL_StartTextInput(window);
+                if (!typing && SDL_TextInputActive(window) &&
                     !ImGui::GetIO().WantTextInput) SDL_StopTextInput(window);
             }
             updateForceBondTake(frameTime);
@@ -987,7 +998,8 @@ void Engine::processEvents(bool &quit) {
             continue;
         }
         if (sdlEvent.type == SDL_EVENT_TEXT_INPUT && _window->isAssociatedWith(sdlEvent) &&
-            _game->chatInput().isOpen()) {
+            (_game->chatInput().isOpen() || _game->itemSearchActive() || (_game->coop() && _game->coop()->exchangePanel().visible &&
+                _game->coop()->exchangePanel().searching))) {
             input::Event event {input::EventType::Text};
             event.text = sdlEvent.text.text;
             unhandled.push(std::move(event));

@@ -287,7 +287,11 @@ const CombatRound &Combat::addAction(const std::shared_ptr<Action> &action, Obje
             if (attackerIsParty != playerSide(*other)) {
                 const bool newEncounter = _coopEncounterTime <= 0.0f;
                 _coopEncounterTime = 2.0f * CombatRound::kDuration;
-                if (newEncounter && !attackerIsParty && _game.options().game.autoPause.enemySighted && !_game.isPaused()) {
+                // In Iziz the patrol can spot a companion while cs_tal_3 is
+                // already playing. Don't freeze a shared dialogue behind
+                // the enemy-sighted pause. Keep manual pauses untouched.
+                if (newEncounter && !attackerIsParty && _game.options().game.autoPause.enemySighted &&
+                    !_game.isPaused() && !_game.isConversationActive()) {
                     _game.togglePauseAsKey();
                 }
             }

@@ -35,6 +35,16 @@ namespace reone {
 
 namespace game {
 
+bool LevelUpMenu::handle(const input::Event &event) {
+    // Match Back on the level-up overview. Substeps handle their own input.
+    if (_game.coop() && event.type == input::EventType::KeyDown &&
+        event.key.code == input::KeyCode::Escape) {
+        _charGen.cancel();
+        return true;
+    }
+    return GameGUI::handle(event);
+}
+
 void LevelUpMenu::onGUILoaded() {
     bindControls();
 

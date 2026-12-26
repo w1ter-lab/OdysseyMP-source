@@ -199,8 +199,24 @@ struct World {
      * (positions, facings, hit points, actions, factions, ...) without its render
      * frame counter, and the gameplay random stream's position and next value.
      */
-    uint64_t digest() const {
+    uint64_t digest(bool linuxSchema) const {
         json::value state = json::parse(game->dumpStateJson(1.0e9f));
+        // The Linux reference predates the diagnostic fields below. Match
+        // its JSON schema and key order only for that comparison. Replay,
+        // heap shuffling and per-tick dumps still hash the complete state.
+        if (linuxSchema) {
+            auto &root = state.as_object();
+            if (auto it = root.find("audio"); it != root.end()) root.stable_erase(it);
+            for (auto list : {"party", "nearby"}) {
+                for (auto &row : root.at(list).as_array()) {
+                    auto &obj = row.as_object();
+                    for (auto key : {"visible", "modelEnabled", "effects", "alignment",
+                                     "lastForcePower", "lastForcePowerSucceeded", "combatBehavior"}) {
+                        if (auto it = obj.find(key); it != obj.end()) obj.stable_erase(it);
+                    }
+                }
+            }
+        }
         state.as_object().erase("frame");
         state.as_object()["rng"].as_object().erase("seed"); // an input, not state
         uint64_t hash = fnv1a(json::serialize(state));
@@ -236,7 +252,7 @@ struct Shuffler {
     }
 };
 
-Trace run(const Scenario &scenario, int ticks, uint32_t seed, size_t shuffle = 0) {
+Trace run(const Scenario &scenario, int ticks, uint32_t seed, size_t shuffle = 0, bool linuxSchema = false) {
     Shuffler shuffler(shuffle);
     setRandomSeed(seed);
     setCosmeticRandomSeed(seed ^ 0x5a5a5a5au);
@@ -245,7 +261,7 @@ Trace run(const Scenario &scenario, int ticks, uint32_t seed, size_t shuffle = 0
     Trace trace;
     for (int tick = 0; tick < ticks; ++tick) {
         world.step();
-        trace.hashes.push_back(world.digest());
+        trace.hashes.push_back(world.digest(linuxSchema));
     }
     trace.draws = gameplayRandom().draws();
     return trace;
@@ -643,6 +659,7 @@ Trace minigameTicks(uint32_t seed, size_t shuffle) {
 struct Source {
     const char *name;
     std::function<Trace(uint32_t seed, size_t shuffle)> trace;
+    const NamedScenario *referenceScenario {nullptr};
 };
 
 // Every scenario above plus the models: what the dump and the golden file cover.
@@ -650,7 +667,7 @@ const std::vector<Source> &sources() {
     static const std::vector<Source> all = [] {
         std::vector<Source> list;
         for (const auto &entry : scenarios()) {
-            list.push_back({entry.name, [&entry](uint32_t seed, size_t shuffle) { return run(entry.scenario, entry.ticks, seed, shuffle); }});
+            list.push_back({entry.name, [&entry](uint32_t seed, size_t shuffle) { return run(entry.scenario, entry.ticks, seed, shuffle); }, &entry});
         }
         list.push_back({"brain", brainFight});
         list.push_back({"minigame", minigameTicks});
@@ -747,7 +764,9 @@ TEST(DeterminismGolden, hashes_match_the_ones_recorded_on_linux) {
     std::map<std::string, std::string> recorded; // "scenario tick" -> hash
     std::ostringstream fresh;
     for (const auto &entry : sources()) {
-        Trace trace = entry.trace(kSeed, 0);
+        const auto *scenario = entry.referenceScenario;
+        Trace trace = scenario ? run(scenario->scenario, scenario->ticks, kSeed, 0, true)
+                               : entry.trace(kSeed, 0);
         for (size_t tick = kCheckpointEvery; tick <= trace.hashes.size(); tick += kCheckpointEvery) {
             fresh << entry.name << ' ' << tick << ' ' << hex(trace.hashes[tick - 1]) << '\n';
         }

@@ -109,6 +109,7 @@ public:
     CharGenFeats &feats() { return *_charGenFeats; }
     CharGenPowers &powers() { return *_charGenPowers; }
     PrestigeSelection &prestige() { return *_prestige; }
+    GameGUI *activeCreationPage() const { return getSubGUI(); }
     bool isPrestigeScreenOpen() const { return _screen == CharGenScreen::Prestige; }
 
     /**

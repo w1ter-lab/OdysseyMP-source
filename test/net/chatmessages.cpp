@@ -146,6 +146,150 @@ TEST(NetChat, ping_messages_round_trip_and_refuse_impossible_values) {
     EXPECT_EQ(MessageType::PingMarker, *peekType(encode(m)));
 }
 
+TEST(NetChat, squad_ping_kinds_round_trip_and_reject_unknown_values) {
+    for (int i = 0; i <= 255; ++i) {
+        PingSend request, decoded;
+        PingMarker marker, received;
+        marker.name = "Guest";
+        marker.seconds = 4;
+        marker.kind = request.kind = static_cast<PingKind>(i);
+        const bool valid = i <= static_cast<int>(PingKind::Interact);
+        ASSERT_EQ(valid, decode(encode(request), decoded)) << i;
+        ASSERT_EQ(valid, decode(encode(marker), received)) << i;
+        if (valid) {
+            EXPECT_EQ(request.kind, decoded.kind);
+            EXPECT_EQ(marker.kind, received.kind);
+        }
+    }
+}
+
+TEST(NetChat, party_activity_is_display_only) {
+    EXPECT_TRUE(isClientMessage(MessageType::MenuActivity));
+    EXPECT_FALSE(isClientMessage(MessageType::PartyActivity));
+    EXPECT_TRUE(isHostMessage(MessageType::PartyActivity));
+    EXPECT_FALSE(isHostMessage(MessageType::MenuActivity));
+    expectRoundTrip(MenuActivity{1, Activity::Inventory}, "inventory");
+    expectRoundTrip(MenuActivity{1, Activity::Idle}, "close");
+    expectRoundTrip(PartyActivity{1, {{11,Activity::Equipment}, {12,Activity::LevelUp},
+                                    {13,Activity::Trading},{14,Activity::Workbench},{15,Activity::Terminal}}}, "party");
+    expectRoundTrip(PartyActivity{2, {}}, "reset");
+    MenuActivity menu;
+    PartyActivity party;
+    EXPECT_FALSE(decode(encode(MenuActivity{1,Activity::Trading}),menu));
+    EXPECT_FALSE(decode(encode(MenuActivity{0,Activity::Inventory}),menu));
+    EXPECT_FALSE(decode(encode(PartyActivity{1,{{0,Activity::Inventory}}}),party));
+    EXPECT_FALSE(decode(encode(PartyActivity{1,{{1,Activity::Idle}}}),party));
+    EXPECT_FALSE(decode(encode(PartyActivity{1,{{1,static_cast<Activity>(255)}}}),party));
+}
+
+TEST(NetChat, dialogue_vote_is_advisory) {
+    EXPECT_TRUE(isClientMessage(MessageType::DialogueVote));
+    EXPECT_FALSE(isHostMessage(MessageType::DialogueVote));
+    EXPECT_TRUE(isHostMessage(MessageType::VotePrompt));
+    EXPECT_FALSE(isClientMessage(MessageType::VotePrompt));
+    expectRoundTrip(DialogueVote{7,2}, "change vote");
+    expectRoundTrip(VotePrompt{7,9,2}, "confirmed");
+    expectRoundTrip(VotePrompt{}, "close");
+    DialogueVote v;
+    VotePrompt p;
+    EXPECT_FALSE(decode(encode(DialogueVote{0,1}),v));
+    EXPECT_FALSE(decode(encode(DialogueVote{1,0}),v));
+    EXPECT_FALSE(decode(encode(DialogueVote{1,65}),v));
+    EXPECT_FALSE(decode(encode(VotePrompt{0,0,1}),p));
+    EXPECT_FALSE(decode(encode(VotePrompt{1,0,0}),p));
+}
+
+TEST(NetChat, field_aid_control_and_progress) {
+    expectRoundTrip(AidRequest{99}, "help");
+    expectRoundTrip(AidRequest{}, "cancel");
+    EXPECT_TRUE(isClientMessage(MessageType::AidRequest));
+    EXPECT_FALSE(isClientMessage(MessageType::AidState));
+    EXPECT_TRUE(isHostMessage(MessageType::AidState));
+    EXPECT_FALSE(isHostMessage(MessageType::AidRequest));
+    expectRoundTrip(AidState{11,99,50,AidResult::Active}, "progress");
+    expectRoundTrip(AidState{11,99,100,AidResult::Raised}, "raised");
+    AidState out;
+    EXPECT_FALSE(decode(encode(AidState{11,11,0}),out));
+    EXPECT_FALSE(decode(encode(AidState{0,99,0}),out));
+    EXPECT_FALSE(decode(encode(AidState{11,99,101}),out));
+    EXPECT_FALSE(decode(encode(AidState{11,99,50,static_cast<AidResult>(255)}),out));
+}
+
+TEST(NetChat, exchange_contract) {
+    ExchangeRequest req {ExchangeAction::Offer, 42, 0, 10000000, {{1,1},{2,3},{3,65535}}};
+    expectRoundTrip(req, "exchange offer");
+    EXPECT_TRUE(isClientMessage(MessageType::ExchangeRequest));
+    EXPECT_FALSE(isHostMessage(MessageType::ExchangeRequest));
+    ExchangeRequest out;
+    ASSERT_TRUE(decode(encode(req), out));
+    ASSERT_EQ(3u, out.items.size());
+    EXPECT_EQ(3, out.items[1].quantity);
+    EXPECT_EQ(65535, out.items[2].quantity);
+    auto truncated = encode(req);
+    truncated.pop_back();
+    EXPECT_FALSE(decode(truncated, out));
+    for (auto items : std::vector<std::vector<ExchangePick>>{
+             {{0,1}}, {{1,0}}, {{2,1},{2,2}}, {{1,1},{2,1},{3,1},{4,1}}}) {
+        req.items = items;
+        EXPECT_FALSE(decode(encode(req),out));
+    }
+    req.items.clear();
+    req.credits++;
+    EXPECT_FALSE(decode(encode(req),out));
+    req.credits = 1;
+    req.action = static_cast<ExchangeAction>(255);
+    EXPECT_FALSE(decode(encode(req),out));
+    ExchangeView view;
+    view.phase = ExchangePhase::Review;
+    view.token = 42;
+    view.locked = true;
+    view.partner = "Guest";
+    view.rows.push_back({123,"Belt",42,1});
+    view.incoming.push_back({321,"Medpac",99,3});
+    view.rows.front().icon = "i_belt_001";
+    view.incoming.front().icon = "ia_heavy_001";
+    view.incoming.front().fit = ExchangeFit::MissingFeat;
+    view.incoming.front().equippedName = "Test armor";
+    view.incoming.front().equippedRef = 123;
+    view.incoming.front().bonusDelta = {4, -2};
+    view.incoming.front().descriptionRef = 101;
+    view.incoming.front().details = {"Defense Bonus: +3", "Feats Required:", "Light Armor"};
+    expectRoundTrip(view, "exchange review");
+    ExchangeView inspected;
+    ASSERT_TRUE(decode(encode(view), inspected));
+    ASSERT_EQ(1u, inspected.incoming.size());
+    EXPECT_EQ(view.incoming.front().details, inspected.incoming.front().details);
+    EXPECT_EQ(101, inspected.incoming.front().descriptionRef);
+    EXPECT_EQ(ExchangeFit::MissingFeat, inspected.incoming.front().fit);
+    EXPECT_EQ("Test armor", inspected.incoming.front().equippedName);
+    EXPECT_EQ(123, inspected.incoming.front().equippedRef);
+    EXPECT_EQ(view.incoming.front().bonusDelta, inspected.incoming.front().bonusDelta);
+    EXPECT_EQ(view.rows.front().icon, inspected.rows.front().icon);
+    EXPECT_EQ(view.incoming.front().icon, inspected.incoming.front().icon);
+    auto malformed = view;
+    malformed.incoming.front().icon = "../icon";
+    EXPECT_FALSE(decode(encode(malformed), inspected));
+    malformed = view;
+    malformed.incoming.front().fit = static_cast<ExchangeFit>(255);
+    EXPECT_FALSE(decode(encode(malformed), inspected));
+    malformed = view;
+    malformed.incoming.front().details.resize(49, "Test");
+    EXPECT_FALSE(decode(encode(malformed), inspected));
+    malformed.incoming.front().details = {"bad\nline"};
+    EXPECT_FALSE(decode(encode(malformed), inspected));
+    view.phase = ExchangePhase::Done;
+    view.accepted = true;
+    view.wallet = 704;
+    view.mine = 4;
+    view.theirs = 6;
+    expectRoundTrip(view, "completed exchange receipt");
+    EXPECT_FALSE(isClientMessage(MessageType::ExchangeView));
+    EXPECT_TRUE(isHostMessage(MessageType::ExchangeView));
+    ExchangeView decoded;
+    view.incoming.resize(4,view.rows.front());
+    EXPECT_FALSE(decode(encode(view),decoded));
+}
+
 TEST(NetChat, ids_between_the_old_range_and_100_stay_unknown) {
     for (int value = 30; value < 100; ++value) {
         EXPECT_FALSE(peekType({static_cast<uint8_t>(value)})) << value;

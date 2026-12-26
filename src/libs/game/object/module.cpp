@@ -456,7 +456,7 @@ void Module::updatePartyVitality(float dt) {
 
     // Fallen members get back up at 1 HP once the fight is over. The fight is
     // over when no living enemy near a standing member is in combat, and none
-    // perceives the party or is perceived by it. An unaware hostile beyond a
+    // sees the party or is seen by it. Solo also checks hearing. A hostile beyond a
     // wall is not a fight (tar_m09aa: the dormant turrets and shield droid by
     // the elevator kept the PC at 0 HP for good after the halls were cleared).
     if (!_area) {
@@ -491,6 +491,9 @@ void Module::updatePartyVitality(float dt) {
 
 bool Module::fightGoingOn(const std::vector<std::shared_ptr<Creature>> &standing) const {
     Party &party = _game.party();
+    // Hearing is a radius check, even through sealed walls. In co-op a
+    // passive group in the next room must not pin a fallen player at 0 HP.
+    const bool hearingAloneCounts = !_game.coop() || !_game.coop()->isHost();
     const float range2 = kRecoveryHostileRange * kRecoveryHostileRange;
     for (const auto &object : _area->getObjectsByType(ObjectType::Creature)) {
         auto creature = std::static_pointer_cast<Creature>(object);
@@ -506,7 +509,7 @@ bool Module::fightGoingOn(const std::vector<std::shared_ptr<Creature>> &standing
             bool seen = theirs.sees(member->id()) || ours.sees(creature->id());
             bool near = member->getSquareDistanceTo(*creature) <= range2;
             bool heardOrFighting = creature->isInCombat() ||
-                                   theirs.hears(member->id()) || ours.hears(creature->id());
+                                   (hearingAloneCounts && (theirs.hears(member->id()) || ours.hears(creature->id())));
             if (seen || (near && heardOrFighting)) {
                 return true;
             }

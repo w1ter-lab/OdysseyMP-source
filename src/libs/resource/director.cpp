@@ -214,7 +214,11 @@ std::unique_ptr<PreparedModuleLoad> ResourceDirector::prepareModuleLoad(
     }
     MemoryInputStream layoutStream(layout->data);
     LytReader layoutReader;
-    layoutReader.load(layoutStream);
+    try {
+        layoutReader.load(layoutStream);
+    } catch (const ValidationException &e) {
+        throw ValidationException(ifo.Mod_Entry_Area + ".lyt " + e.what());
+    }
 
     candidate->_structurallyValidated = true;
     return candidate;

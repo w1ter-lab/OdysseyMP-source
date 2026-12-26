@@ -225,7 +225,18 @@ void UpgradeItemsPanel::describeSelection() {
 
 // --- CraftingPanel ---------------------------------------------------------
 
+static bool benchRussian() {
+    const auto *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
+    return language && std::string_view(language) == "ru";
+}
+
+static std::string materialTotals(CraftingBench &bench) {
+    return str(boost::format(benchRussian() ? "Компоненты: %d\nХимикаты: %d" : "Components: %d\nChemicals: %d") %
+               bench.components() % bench.chemicals());
+}
+
 static const char *materialName(crafting::Material material) {
+    if (benchRussian()) return material == crafting::Material::Chemicals ? "хим." : "комп.";
     return material == crafting::Material::Chemicals ? "chemicals" : "components";
 }
 
@@ -394,7 +405,8 @@ void CraftingPanel::refresh() {
         }
     }
     if (_actionButton) {
-        _actionButton->setTextMessage(_mode == Mode::Create ? "Create Item" : "Break Down");
+        _actionButton->setTextMessage(_mode == Mode::Create ? (benchRussian() ? "Создать" : "Create Item")
+                                                              : (benchRussian() ? "Разобрать" : "Break Down"));
     }
     if (!_list) {
         return;
@@ -403,7 +415,8 @@ void CraftingPanel::refresh() {
     {
         ListBox::Item row;
         row.tag = "mode";
-        row.text = _mode == Mode::Create ? "[Break down items]" : "[Create items]";
+        row.text = _mode == Mode::Create ? (benchRussian() ? "[Разбор предметов]" : "[Break down items]")
+                                         : (benchRussian() ? "[Создание предметов]" : "[Create items]");
         _list->addItem(std::move(row));
     }
     int rows = 1;
@@ -514,8 +527,7 @@ void CraftingPanel::describeSelection() {
     }
     _description->clearItems();
     auto leader = crafter();
-    std::string totals = str(boost::format("Components: %d\nChemicals: %d") %
-                             _crafting.components() % _crafting.chemicals());
+    std::string totals = materialTotals(_crafting);
     if (auto note = _host.guestNote(); !note.empty()) {
         totals = note + "\n\n" + totals;
     }
@@ -531,12 +543,12 @@ void CraftingPanel::describeSelection() {
         if (_mode == Mode::Create && index < _recipes.size()) {
             const auto &entry = _recipes[index];
             auto description = templateDescription(_services, _crafting.resolveTemplate(entry.recipe.templateResRef));
-            text = str(boost::format("%s\n\n%sCost: %d %s%s%s") % entry.name % (description.empty() ? "" : description + "\n\n") %
+            text = str(boost::format(benchRussian() ? "%s\n\n%sСтоимость: %d %s%s%s" : "%s\n\n%sCost: %d %s%s%s") % entry.name % (description.empty() ? "" : description + "\n\n") %
                        entry.cost % materialName(entry.recipe.material) %
-                       (entry.skilled ? "" : "\nYour skill is too low.") % (entry.affordable ? "" : "\nNot enough material."));
+                       (entry.skilled ? "" : (benchRussian() ? "\nНедостаточный уровень навыка." : "\nYour skill is too low.")) % (entry.affordable ? "" : (benchRussian() ? "\nНедостаточно материалов." : "\nNot enough material.")));
         } else if (_mode == Mode::BreakDown && index < _breakable.size()) {
             const auto &item = *_breakable[index];
-            text = str(boost::format("%s\n\nBreaks down into %d %s") % item.localizedName() % yieldOf(index, item, leader.get()) %
+            text = str(boost::format(benchRussian() ? "%s\n\nПри разборе: %d %s" : "%s\n\nBreaks down into %d %s") % item.localizedName() % yieldOf(index, item, leader.get()) %
                        materialName(crafting::materialOfBaseItem(item.baseItemType())));
         }
         _description->addTextLinesAsItems(text + "\n\n" + totals);
@@ -545,16 +557,16 @@ void CraftingPanel::describeSelection() {
     if (_mode == Mode::Create && index < _recipes.size()) {
         const auto &entry = _recipes[index];
         auto description = templateDescription(_services, _crafting.resolveTemplate(entry.recipe.templateResRef));
-        text = str(boost::format("%s\n\n%sRequires: %d %s (yours: %d)%s\nCost: %d %s (you have %d)%s") % entry.name %
+        text = str(boost::format(benchRussian() ? "%s\n\n%sТребуется: %d %s (у вас: %d)%s\nСтоимость: %d %s (в наличии: %d)%s" : "%s\n\n%sRequires: %d %s (yours: %d)%s\nCost: %d %s (you have %d)%s") % entry.name %
                    (description.empty() ? "" : description + "\n\n") % entry.recipe.skillRank %
                    skillName(_services, entry.recipe.skill) % leader->getSkillValue(entry.recipe.skill) %
-                   (entry.skilled ? "" : " - skill too low") % entry.cost % materialName(entry.recipe.material) %
+                   (entry.skilled ? "" : (benchRussian() ? " — недостаточный уровень навыка" : " - skill too low")) % entry.cost % materialName(entry.recipe.material) %
                    (entry.recipe.material == crafting::Material::Chemicals ? _crafting.chemicals() : _crafting.components()) %
-                   (entry.affordable ? "" : "\nNot enough material."));
+                   (entry.affordable ? "" : (benchRussian() ? "\nНедостаточно материалов." : "\nNot enough material.")));
     } else if (_mode == Mode::BreakDown && index < _breakable.size()) {
         const auto &item = *_breakable[index];
         auto material = crafting::materialOfBaseItem(item.baseItemType());
-        text = str(boost::format("%s\n\n%sBreaks down into %d %s (%s %d)") % item.localizedName() %
+        text = str(boost::format(benchRussian() ? "%s\n\n%sПри разборе: %d %s (%s %d)" : "%s\n\n%sBreaks down into %d %s (%s %d)") % item.localizedName() %
                    (item.description().empty() ? "" : item.description() + "\n\n") %
                    _crafting.breakdownYieldFor(item, *leader) % materialName(material) %
                    skillName(_services, crafting::breakdownSkill(material)) %
@@ -931,9 +943,7 @@ void UpgradeGUI::onGUILoaded() {
             describeSelectItem();
         });
         _selectList->setOnItemDoubleClick([this](const std::string &) {
-            if (auto item = selectedSelectItem()) {
-                openItem(item);
-            }
+            activateSelectRow();
         });
     }
     if (_selectDescription) {
@@ -956,9 +966,7 @@ void UpgradeGUI::onGUILoaded() {
     if (auto button = findControl<Button>("BTN_UPGRADEITEMS")) {
         button->setOnClick([this]() {
             if (_selectList) {
-                if (auto item = selectedSelectItem()) {
-                    openItem(item);
-                }
+                activateSelectRow();
                 return;
             }
             openCategory(_category);
@@ -989,12 +997,33 @@ void UpgradeGUI::showCategoryChoice() {
     }
 }
 
+// TSL uses LB_UPGRADELIST directly and never opens UpgradeItemsPanel.
+int UpgradeGUI::craftingRowCount() const {
+    return _category == UpgradeCategory::None && _game.isTSL() && craftingAvailable() ? 2 : 0;
+}
+
+void UpgradeGUI::activateSelectRow() {
+    const int row = _selectList->selectedItemIndex();
+    if (row >= 0 && row < craftingRowCount()) {
+        openCrafting(row == 0 ? CraftingPanel::Mode::Create : CraftingPanel::Mode::BreakDown);
+    } else if (auto item = selectedSelectItem()) {
+        openItem(item);
+    }
+}
+
 void UpgradeGUI::refreshSelectList() {
     _selectItems = _bench.partyItems(_category);
     if (!_selectList) {
         return;
     }
     _selectList->clearItems();
+    for (int i = 0; i < craftingRowCount(); ++i) {
+        ListBox::Item row;
+        row.tag = i == 0 ? "create" : "breakdown";
+        row.text = i == 0 ? (benchRussian() ? "Создание предметов" : "Create items")
+                          : (benchRussian() ? "Разбор предметов" : "Break down items");
+        _selectList->addItem(std::move(row));
+    }
     for (const auto &item : _selectItems) {
         ListBox::Item row;
         row.tag = std::to_string(item->id());
@@ -1003,15 +1032,15 @@ void UpgradeGUI::refreshSelectList() {
         row.iconFrame = itemFrameTexture(item->stackSize());
         _selectList->addItem(std::move(row));
     }
-    _selectList->setSelectedItemIndex(_selectItems.empty() ? -1 : 0);
+    _selectList->setSelectedItemIndex(_selectList->getItemCount() ? 0 : -1);
     if (auto button = findControl<Button>("BTN_UPGRADEITEMS")) {
-        button->setDisabled(_selectItems.empty());
+        button->setDisabled(!_selectList->getItemCount());
     }
     describeSelectItem();
 }
 
 std::shared_ptr<Item> UpgradeGUI::selectedSelectItem() const {
-    int index = _selectList ? _selectList->selectedItemIndex() : -1;
+    int index = _selectList ? _selectList->selectedItemIndex() - craftingRowCount() : -1;
     if (index < 0 || index >= static_cast<int>(_selectItems.size())) {
         return nullptr;
     }
@@ -1023,6 +1052,15 @@ void UpgradeGUI::describeSelectItem() {
         return;
     }
     _selectDescription->clearItems();
+    if (_game.isTSL()) {
+        if (auto button = findControl<Button>("BTN_UPGRADEITEMS")) {
+            int row = _selectList->selectedItemIndex();
+            bool craft = row >= 0 && row < craftingRowCount();
+            button->setTextMessage(craft ? (benchRussian() ? "Открыть" : "Open")
+                                         : (benchRussian() ? "Улучшить предмет" : "Upgrade item"));
+        }
+        _selectDescription->addTextLinesAsItems(materialTotals(_craftingPanel->crafting()) + "\n");
+    }
     if (auto note = guestNote(); !note.empty()) {
         _selectDescription->addTextLinesAsItems(note);
     }

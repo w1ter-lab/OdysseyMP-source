@@ -170,6 +170,50 @@ def snow():
     return result
 
 
+def frost_models():
+    def round_part(asset,name,center,radii,tex,glow=None):
+        pts,faces=[],[]
+        for j in range(13):
+            v=(j/12-.5)*3.125
+            for i in range(24):
+                u=math.pi*i/12
+                pts.append(tuple(a+b*c for a,b,c in zip(center,radii,(math.cos(v)*math.cos(u),math.cos(v)*math.sin(u),math.sin(v)))))
+                if j:
+                    p=(j-1)*24+i
+                    q=(j-1)*24+(i+1)%24
+                    faces.append((p,q,q+24,p+24))
+        panel(asset.root,name,tex,pts,faces,glow or ((.85,.89,.92) if tex=="ms_icewhite" else (.46,.04,.05) if tex=="ms_redwool" else (.055,.055,.07)))
+    body=model("ms_sbody",1,1,2)
+    round_part(body,"packed",(0,0,.49),(.59,.59,.56),"ms_icewhite")
+    round_part(body,"chest",(0,0,1.13),(.44,.44,.44),"ms_icewhite")
+    for j in range(3):
+        round_part(body,"button"+str(j),(0,-.415,1.0+j*.14),(.055,.06,.055),"ms_cable")
+    yield body
+    dome=scene_lights("ms_shead",[((0,-.38,1.82),(.18,.79,1),.6,.33)])
+    round_part(dome,"dome",(0,0,1.64),(.395,.395,.34),"ms_icewhite")
+    round_part(dome,"band",(0,0,1.64),(.41,.41,.13),"ms_cable")
+    round_part(dome,"sensor",(0,-.396,1.66),(.102,.07,.092),"ms_gold",(.1,1,1))
+    round_part(dome,"scarf",(0,0,1.409),(.39,.39,.082),"ms_redwool")
+    tapered_box(dome.root,"tail","ms_redwool",(.19,-.38,1.22),(.074,.042,.19))
+    yield dome
+    star=model("ms_bauble",.2,.2,.3)
+    round_part(star,"bauble",(0,0,0),(.085,.085,.098),"ms_gold",(1,.52,.11))
+    tapered_box(star.root,"thread","ms_gold",(0,0,.16),(.006,.006,.08))
+    yield star
+    steam=model("ms_steam",1,1,2)
+    emitter(steam.root,"vapor",(0,0,0),(0,0),{
+        C.BIRTHRATE:22,C.LIFEEXP:1.55,C.VELOCITY:.76,C.SPREAD:.43,C.RANDVEL:.22,C.GRAV:0,
+        C.SIZESTART:.18,C.SIZEMID:.60,C.SIZEEND:1.04,C.ALPHASTART:.21,C.ALPHAMID:.12,C.ALPHAEND:0,
+        C.COLORSTART:(.87,.94,1),C.COLORMID:(.83,.91,1),C.COLOREND:(1,1,1)
+    },"Normal","Normal")
+    yield steam
+    cap=model("ms_warmcap",.3,.3,.3)
+    round_part(cap,"wool",(0,0,.057),(.132,.134,.109),"ms_redwool")
+    round_part(cap,"trim",(0,0,0),(.143,.148,.029),"ms_icewhite")
+    round_part(cap,"pompom",(.04,0,.167),(.045,.044,.042),"ms_icewhite")
+    yield cap
+
+
 def action_effects():
     for name in ("ms_ball", "ms_powder", "ms_repair"):
         fx = model(name, 2, 2, 2)
@@ -445,7 +489,7 @@ def add_staging(game, mod_root, archive, git, panel_template, rescue=False, tree
         landing = (
             scene_lights("ms_beacon_glow", [((0, 0, .8), (.2, .95, .63), 3.2, 2.8)]),
             scene_lights("ms_approach", [((0, 0, 1.8), (1, .40, .095), 6.5, 3.0)]),
-            scene_lights("ms_route_light", [((0, 0, 1.5), (.31, .75, .88), 4.0, 1.7)]),
+            scene_lights("ms_route_light", [((0, 0, .68), (.04, 1.0, .24), 4.8, 2.45)]),
             hall,
         )
     else:
@@ -460,7 +504,7 @@ def add_staging(game, mod_root, archive, git, panel_template, rescue=False, tree
                         (radius * math.sin(angle), radius * math.cos(angle), z),
                         (.04,.04,.055), (.8,.8), (1,.65,.16))
         landing += (
-            ornaments,
+            ornaments,*frost_models(),
             scene_lights("ms_power_lamp", [((0, 0, 1.5), (.31, .75, .88), 4.2, 1.1)]),
             scene_lights("ms_heat_lamp", [((0, 0, 1.05), (1.0, .52, .23), 5.4, .77)]),
             scene_lights("ms_pad_lamp", [((0, 0, .7), (.30, .93, .66), 7.0, 2.2)]),
@@ -484,8 +528,15 @@ def add_staging(game, mod_root, archive, git, panel_template, rescue=False, tree
             archive.set_data(model_name, kind, stock.data)
         appearances["ms_giftbox"] = table.add_row(cells={"label": "ms_giftbox", "modelname": model_name})
         placeable_patch.add_row(str(appearances["ms_giftbox"]), {"label": "ms_giftbox", "modelname": model_name})
+    if cinematic:
+        appearances["ms_glimpse"]=appearances["ms_starweird"]
+        for material,rgb in (("ms_icewhite",(202,222,230)),("ms_redwool",(169,29,30))):
+            archive.set_data(material,T.TGA,texture(8,rgb,lambda x,y:255))
     override = mod_root / "Override"
     override.mkdir(exist_ok=True, parents=True)
+    if cinematic:
+        for name,kind,ext in [('ms_warmcap',T.MDL,'mdl'),('ms_warmcap',T.MDX,'mdx'),('ms_redwool',T.TGA,'tga'),('ms_icewhite',T.TGA,'tga')]:
+            (override/f'{name}.{ext}').write_bytes(archive.get(name,kind))
     (override / ("ms_placeables.2da" if production else "placeables.2da")).write_bytes(
         bytes_2da(placeable_patch if production else table))
     arrival_sound = radio_sound = heater_sound = radio_static = 0

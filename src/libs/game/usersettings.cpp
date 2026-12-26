@@ -53,6 +53,7 @@ const std::map<std::string, std::string> &UserSettings::builtinDefaults() {
         {"optgraphicsadv.CB_AMBIENTOCC", "1"},
         {"optgraphicsadv.CB_AUTOEXPOSURE", "1"},
         {"optgraphicsadv.CB_BLOOM", "1"},
+        {"optgraphicsadv.CB_FBENV", "0"},
         {"optgraphicsadv.CB_CHROMATIC", "0"},
         {"optgraphicsadv.CB_DOF", "0"},
         {"optgraphicsadv.CB_FILMGRAIN", "0"},
@@ -67,7 +68,10 @@ const std::map<std::string, std::string> &UserSettings::builtinDefaults() {
         {"optgraphicsadv.CB_SOFTPARTICLES", "1"},
         {"optgraphicsadv.CB_SOFTSHADOWS", "1"},
         {"optgraphicsadv.CB_SSGI", "0"},
+        {"optgraphicsadv.CB_TEXTURECLARITY", "0"},
         {"optgraphicsadv.CB_TONEMAP", "1"},
+        {"optgraphicsadv.CB_VOLUMETRICDETAIL", "0"},
+        {"optgraphicsadv.CB_WATERQUALITY", "0"},
         {"optgraphicsadv.CB_VIGNETTE", "1"},
         {"optgraphicsadv.CB_VOLUMETRICS", "1"},
     };

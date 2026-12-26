@@ -27,7 +27,7 @@ namespace graphics {
 
 class TxiReader {
 public:
-    void load(IInputStream &in);
+    bool load(IInputStream &in, const std::string &source = "TXI");
 
     const Texture::Features &features() const { return _features; }
 

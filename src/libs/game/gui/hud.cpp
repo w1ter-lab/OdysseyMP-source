@@ -882,6 +882,8 @@ void HUD::render() {
 }
 
 void HUD::renderModal() {
+    // Keep an existing reward summary pending behind a co-op prompt.
+    if (_game.coop() && _game.isPopupVisible()) return;
     if (_statusSummary && _statusSummary->isVisible()) {
         _statusSummary->render();
     }

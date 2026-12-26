@@ -276,6 +276,18 @@ std::optional<bool> Conversation::evaluateCondition(const std::string &scriptRes
 void Conversation::runScript(const std::string &scriptResRef, const Dialog::EntryReply::ActionParams &params) {
     if (!scriptResRef.empty()) {
         auto owner = _owner.resolve();
+        // In 006EBO Atton fades out before a_load006end assigns a dialogue
+        // to Visas or Disciple. With no recruit there is no one to run its
+        // final node. Use that node's movie/transition script in this case.
+        if (scriptResRef == "a_load006end" && _game.module() &&
+            _game.module()->name() == "006ebo" && _game.module()->area()) {
+            const bool visas = _game.getGlobalBoolean("000_PLAYER_GENDER");
+            if (!_game.party().isMemberAvailable(visas ? 9 : 11) &&
+                !_game.module()->area()->getObjectByTag(visas ? "visasmarr" : "disciple")) {
+                _game.scriptRunner().run("a_load262", makeScriptArgs(owner ? owner->id() : 0, params));
+                return;
+            }
+        }
         _game.scriptRunner().run(
             scriptResRef,
             makeScriptArgs(owner ? owner->id() : 0, params));
@@ -932,6 +944,12 @@ void Conversation::showReplicaEntry(int entry, const std::vector<int> &replies, 
             _lipAnimation.reset();
         } else {
             loadVoiceOver();
+        }
+        // Replicas never run entry scripts. Mirror the stock security camera
+        // overlay only, retaining it across entries until endReplica clears it.
+        if (_game.isTSL() && _dialog->resRef == "102atton" &&
+            _currentEntry->script == "a_setseccameffec") {
+            _game.enableVideoEffect(0);
         }
         if (!usesCameraAnimation(_currentEntry)) {
             _game.applyDialogVideoEffect(dialogVideoEffect(_game, *_dialog, *_currentEntry));

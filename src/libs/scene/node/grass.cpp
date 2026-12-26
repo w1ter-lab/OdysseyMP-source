@@ -59,7 +59,8 @@ void GrassSceneNode::init() {
     }
 
     // Pre-allocate grass clusters
-    for (int i = 0; i < kNumClustersInPool; ++i) {
+    const int poolSize = _properties.texture && _properties.texture->name()=="tel_grassfx" ? 4096 : kNumClustersInPool;
+    for (int i = 0; i < poolSize; ++i) {
         _clusterPool.push(_sceneGraph.newGrassCluster(*this).get());
     }
 }
@@ -124,11 +125,25 @@ void GrassSceneNode::update(float dt) {
         }
         auto &face = faces[faceIdx];
         auto verts = mesh->faceVertexCoords(face);
-        for (int i = 0; i < getNumClustersInFace(face.area); ++i) {
+        // Use the area mesh to place persistent meadow patches. Cosmetic only.
+        const bool meadow = _properties.texture && _properties.texture->name()=="tel_grassfx";
+        const float patches = meadow ? std::sin(face.centroid.x*.53f + face.centroid.y*.34f)
+                                    * std::cos(face.centroid.y*.64f-face.centroid.x*.24f) : 0.f;
+        const int count = getNumClustersInFace(face.area * (meadow ? 2.85f + 1.65f*patches : 1.f));
+        uint32_t seed = (uint32_t(faceIdx)+1u)*2654435761u;
+        auto unit = [&seed]() {
+            seed ^= seed<<13; seed ^= seed>>17; seed ^= seed<<5;
+            return float(seed>>8) * (1.f/16777216.f);
+        };
+        for (int i = 0; i < count; ++i) {
             if (_clusterPool.empty()) {
                 return;
             }
-            glm::vec3 baryPosition(getRandomBarycentric());
+            glm::vec3 baryPosition;
+            if (meadow) {
+                float s = std::sqrt(unit()), v = unit();
+                baryPosition = glm::vec3(1-s,s*(1-v),s*v);
+            } else baryPosition = getRandomBarycentric();
             glm::vec3 position(barycentricToCartesian(verts[0], verts[1], verts[2], baryPosition));
             glm::vec2 lightmapUV {0.0f};
             if (_hasLightmapUV) {
@@ -137,7 +152,14 @@ void GrassSceneNode::update(float dt) {
             auto cluster = _clusterPool.top();
             _clusterPool.pop();
             cluster->setLocalTransform(glm::translate(position));
-            cluster->setVariant(getRandomGrassVariant());
+            if (meadow) {
+                float total=0.f;
+                for(int j=0;j<4;++j) total+=_properties.probabilities[j];
+                float pick=unit()*total;
+                int variant=0;
+                while(variant<3 && pick>=_properties.probabilities[variant]) pick-=_properties.probabilities[variant++];
+                cluster->setVariant(variant);
+            } else cluster->setVariant(getRandomGrassVariant());
             cluster->setLightmapUV(std::move(lightmapUV));
             addChild(*cluster);
             _materializedClusters[faceIdx].push_back(cluster);

@@ -785,10 +785,12 @@ TEST(SaveWideSnapshot,
     EXPECT_CALL(static_cast<MockPortraits &>(engine.services().game.portraits),
                 getTextureByAppearance(_))
         .Times(AnyNumber());
+    // The controlled actor is still bound from Mod_PlayerList. Its bag is
+    // checked once in the detached roster. This fixture has no roster file.
     EXPECT_CALL(
         engine.resourceModule().director(),
         findSaveWorking(ResourceId("availnpc8", ResType::Utc)))
-        .Times(0);
+        .WillOnce(Return(std::nullopt));
     auto reloadedIfo = readGff(module.snapshot->ifoBytes);
     TestGameModule::publishPartyRuntimeState(
         reloaded, *reloadedIfo, party, pc);
@@ -798,6 +800,7 @@ TEST(SaveWideSnapshot,
     EXPECT_NE(reloaded.party().player(), reloaded.party().actualPlayer());
     EXPECT_EQ("t3m4", reloaded.party().player()->tag());
     EXPECT_EQ("T3-M4", reloaded.party().player()->name());
+    EXPECT_TRUE(reloaded.party().player()->items().empty());
     EXPECT_EQ("canonical_pc", reloaded.party().actualPlayer()->tag());
     EXPECT_EQ("Ta'ahn Kaast", reloaded.party().actualPlayer()->name());
     EXPECT_EQ(reloaded.party().player(), reloaded.party().getLeader());

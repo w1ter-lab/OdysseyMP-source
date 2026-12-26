@@ -30,7 +30,7 @@ namespace reone {
 
 namespace graphics {
 
-void TpcReader::load() {
+void TpcReader::load(const std::string &source) {
     uint32_t dataSize = _tpc.readUint32();
 
     // The public TPC header's second field: the alpha a cut-out ("Punch-Through")
@@ -66,8 +66,44 @@ void TpcReader::load() {
         _dataSize = getMipMapDataSize(w, h);
     }
 
+    if (_compressed && _dataSize < getMipMapDataSize(_width, _height))
+        throw ValidationException("TPC compressed layer is shorter than its dimensions");
+    if (_dataSize > INT32_MAX || _tpc.length() < 128 + int64_t(_dataSize) * _numLayers)
+        throw ValidationException("Truncated TPC layer");
     loadLayers();
-    loadFeatures();
+    loadFeatures(source);
+    // Animated TPCs can store one full mip chain per frame, even when
+    // the header advertises one mip. GL expects only the base DXT blocks.
+    const auto baseSize = getMipMapDataSize(_width, _height);
+    if (_compressed && _dataSize > baseSize) {
+        const int nx = _features.numX, ny = _features.numY;
+        bool packed = _features.procedureType == Texture::ProcedureType::Cycle &&
+            nx > 0 && ny > 0 && int64_t(nx) * ny <= 2048 &&
+            _width % nx == 0 && _height % ny == 0 &&
+            (_width / nx) % 4 == 0 && (_height / ny) % 4 == 0;
+        if (packed) {
+            const int w = _width / nx, h = _height / ny;
+            int64_t stride = 0;
+            for (int x = w, y = h;; x = std::max(x / 2, 1), y = std::max(y / 2, 1)) {
+                stride += getMipMapDataSize64(x, y);
+                if (x == 1 && y == 1) break;
+            }
+            if (stride * nx * ny == _dataSize) {
+                const int row = getMipMapDataSize(w, 4);
+                for (auto &layer : _layers) {
+                    ByteBuffer atlas(baseSize);
+                    for (int i = 0; i < nx * ny; ++i) {
+                        for (int y = 0; y < h / 4; ++y) {
+                            auto dst = ((i / nx * (h / 4) + y) * nx + i % nx) * row;
+                            std::copy_n(layer.pixels->begin() + i * stride + y * row, row, atlas.begin() + dst);
+                        }
+                    }
+                    layer.pixels->swap(atlas);
+                }
+            }
+        }
+        for (auto &layer : _layers) layer.pixels->resize(baseSize);
+    }
     _features.alphaTest = std::isfinite(alphaTest) ? glm::clamp(alphaTest, 0.0f, 1.0f) : 0.0f;
     loadTexture();
 }
@@ -92,7 +128,7 @@ void TpcReader::loadLayers() {
     }
 }
 
-void TpcReader::loadFeatures() {
+void TpcReader::loadFeatures(const std::string &source) {
     auto pos = _tpc.position();
     auto length = _tpc.length();
     if (pos >= length) {
@@ -102,7 +138,7 @@ void TpcReader::loadFeatures() {
 
     auto txi = MemoryInputStream(_txiData);
     auto reader = TxiReader();
-    reader.load(txi);
+    reader.load(txi, (source.empty() ? _resRef + ".tpc" : source) + " (embedded TXI)");
 
     _features = reader.features();
 }

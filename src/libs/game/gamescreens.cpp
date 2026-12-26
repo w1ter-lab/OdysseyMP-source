@@ -199,6 +199,10 @@ void Game::openStore(const std::shared_ptr<Store> &store, const std::shared_ptr<
     if (!store->onOpenStore().empty() && _scriptRunner) {
         _scriptRunner->run(store->onOpenStore(), store->id());
     }
+    // Let the dialogue select the real store and run its scripts first.
+    // Guest transactions currently support only the merchant's base rates.
+    if (_coop && !bonusMarkUp && !bonusMarkDown &&
+        _coop->hostRouteStoryStore(store->id(), customer ? customer->id() : 0)) return;
     stopMovement();
     setRelativeMouseMode(false);
     setCursorType(resource::CursorType::Default);

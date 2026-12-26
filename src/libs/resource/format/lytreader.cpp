@@ -27,11 +27,16 @@ namespace resource {
 
 void LytReader::load(IInputStream &in) {
     auto reader = TextReader(in);
+    int number = 0;
     while (auto line = reader.readLine()) {
-        if (!line) {
-            break;
+        ++number;
+        boost::trim(*line);
+        if (line->empty() || line->rfind("//", 0) == 0 || line->front() == '#') continue;
+        try {
+            processLine(*line);
+        } catch (const ValidationException &e) {
+            throw ValidationException("line " + std::to_string(number) + ": " + e.what());
         }
-        processLine(*line);
     }
 }
 

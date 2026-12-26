@@ -260,6 +260,8 @@ TEST_F(C04Test, ambient_sound_stop_and_play_switch_the_ambient_bed) {
 // Battle music on combat.
 
 TEST_F(C04Test, party_damage_near_an_enemy_plays_battle_music_for_ten_seconds) {
+    // Perception of the first enemy must not pause the simulated timer.
+    _engine.gameOptions().autoPause.enemySighted = false;
     hostile(Faction::Friendly1, Faction::Hostile1);
     _area->musicState().setTracks("mus_area", "mus_bat");
     auto leader = addLeader();

@@ -17,14 +17,17 @@
 
 #include "reone/game/action/opencontainer.h"
 #include "reone/game/coopcommand.h"
+#include "reone/game/coopstandin.h"
 #include "reone/game/coopcontrol_policy.h"
 #include "reone/game/coopprogress.h"
 #include "reone/game/d20/attributes.h"
 #include "reone/game/d20/spells.h"
+#include "reone/game/di/services.h"
 #include "reone/game/equipmentoperation.h"
 #include "reone/game/game.h"
 #include "reone/game/gui/confirmpopup.h"
 #include "reone/game/gui/hud.h"
+#include "reone/game/gui/ingame.h"
 #include "reone/game/object/area.h"
 #include "reone/game/object/creature.h"
 #include "reone/game/object/item.h"
@@ -34,6 +37,13 @@
 #include "reone/game/d20/spell.h"
 #include "reone/game/contextaction.h"
 #include "reone/game/player.h"
+#include "reone/resource/di/services.h"
+#include "reone/resource/format/erfreader.h"
+#include "reone/resource/format/gffreader.h"
+#include "reone/resource/format/rimreader.h"
+#include "reone/resource/provider/gffs.h"
+#include "reone/system/stream/fileinput.h"
+#include "reone/system/stream/memoryinput.h"
 #include "reone/system/logutil.h"
 
 using namespace reone::net;
@@ -134,6 +144,99 @@ CommandReject CoopSession::hostCompanionCommand(HostClient &client, const Comman
     return CommandReject::None;
 }
 
+namespace {
+// A party can carry local UTIs long after their module has been unmounted.
+// Read only the UTI entries. Never mount a foreign module or build a file
+// path from a network-supplied resref.
+struct StoryTemplateIndex {
+    struct Location {
+        std::filesystem::path path;
+        uint32_t offset, size;
+    };
+    std::filesystem::path root;
+    std::map<std::string, std::vector<Location>> items;
+
+    void load(const std::filesystem::path &path) {
+        items.clear();
+        root = path;
+        std::error_code ec;
+        std::vector<std::filesystem::path> archives;
+        for (auto &file : std::filesystem::directory_iterator(path / "modules", ec)) {
+            auto ext = boost::to_lower_copy(file.path().extension().string());
+            if ((ext == ".rim" || ext == ".mod") && file.is_regular_file(ec)) archives.push_back(file.path());
+        }
+        std::sort(archives.begin(), archives.end());
+        for (const auto &archive : archives) {
+            try {
+                FileInputStream stream(archive);
+                auto add = [&](const resource::ResourceId &id, uint32_t offset, uint32_t size) {
+                    if (id.type == resource::ResType::Uti && size && size <= 1024 * 1024)
+                        items[boost::to_lower_copy(id.resRef.value())].push_back({archive, offset, size});
+                };
+                if (boost::iequals(archive.extension().string(), ".rim")) {
+                    resource::RimReader reader(stream);
+                    reader.load();
+                    for (auto &e : reader.resources()) add(e.resId, e.offset, e.size);
+                } else {
+                    resource::ErfReader reader(stream);
+                    reader.load();
+                    for (size_t i = 0; i < reader.keys().size(); ++i) {
+                        auto &e = reader.resources().at(i);
+                        add(reader.keys()[i].resId, e.offset, e.size);
+                    }
+                }
+            } catch (const std::exception &e) {
+                warn("Story inventory: cannot index " + archive.filename().string() + ": " + e.what());
+            }
+        }
+    }
+};
+
+std::shared_ptr<resource::Gff> storyTemplate(Game &game, const std::string &resref, int32_t nameRef,
+                                             std::optional<uint32_t> cost, int model) {
+    static thread_local StoryTemplateIndex index;
+    if (index.root != game.gamePath()) index.load(game.gamePath());
+    auto found = index.items.find(resref);
+    if (found == index.items.end()) return {};
+    for (auto &loc : found->second) {
+        try {
+            FileInputStream file(loc.path);
+            file.seek(loc.offset, SeekOrigin::Begin);
+            ByteBuffer data(loc.size);
+            if (file.read(data.data(), static_cast<int>(loc.size)) != static_cast<int>(loc.size)) continue;
+            MemoryInputStream stream(data);
+            resource::GffReader reader(stream);
+            reader.load();
+            auto gff = reader.root();
+            if (!gff) continue;
+            // Older saves sometimes lack LocalizedName. Cost and model
+            // distinguish e.g. the Peragus variants and the two Tukata pads.
+            if (nameRef >= 0 && gff->getInt("LocalizedName", -1) != nameRef) continue;
+            if ((model >= 0 && gff->getInt("ModelVariation") != model) ||
+                (cost && static_cast<uint32_t>(gff->getInt("Cost")) != *cost)) continue;
+            info("Story inventory: " + resref + " from " + loc.path.filename().string());
+            return gff;
+        } catch (const std::exception &e) {
+            warn("Story inventory: cannot read " + resref + ": " + e.what());
+        }
+    }
+    return {};
+}
+} // namespace
+
+std::shared_ptr<Item> CoopSession::storyItem(const std::string &resref, int32_t nameRef,
+                                             std::optional<uint32_t> cost, int model) {
+    auto blueprint = _game._services.resource.gffs.get(resref, resource::ResType::Uti);
+    if (!blueprint || (nameRef >= 0 && blueprint->getInt("LocalizedName", -1) != nameRef)) {
+        if (auto other = storyTemplate(_game, resref, nameRef, cost, model)) blueprint = other;
+    }
+    if (!blueprint) {
+        warn("Missing item blueprint: " + resref);
+        return {};
+    }
+    return _game.newItem(*blueprint, SerializedIdentityContext::templateResource(resref));
+}
+
 void CoopSession::hostSendInventories() {
     if (freeMode()) {
         for (auto &[connection, client] : _clients) {
@@ -146,6 +249,8 @@ void CoopSession::hostSendInventories() {
     if (owner) {
         inventory.owner = owner->id();
         inventory.credits = _game.party().gold();
+        inventory.components = _game.party().persistedState().itemComponent;
+        inventory.chemicals = _game.party().persistedState().itemChemical;
         for (const auto &item : owner->items()) {
             if (!item || inventory.items.size() >= kMaxInventoryItems) {
                 continue;
@@ -157,6 +262,9 @@ void CoopSession::hostSendInventories() {
             InventoryItem entry;
             entry.id = item->id();
             entry.resref = resref;
+            entry.nameRef = item->localizedNameRef();
+            entry.baseCost = item->cost();
+            entry.model = static_cast<uint8_t>(item->modelVariation());
             entry.stack = static_cast<uint16_t>(std::clamp(item->stackSize(), 1, 65535));
             entry.flags = item->activateSpell() ? kInventoryUsable : 0;
             inventory.items.push_back(std::move(entry));
@@ -164,7 +272,10 @@ void CoopSession::hostSendInventories() {
     }
     auto bytes = encode(inventory);
     for (auto &[connection, client] : _clients) {
-        if (!client.welcomed || client.moduleGeneration != _generation || client.inventorySent == bytes) {
+        // Story holds module entry during character creation. An early bag
+        // has no local owner yet and would then be suppressed as unchanged.
+        if (!client.welcomed || client.moduleGeneration != _generation ||
+            (ownCharacters() && !client.guestReceived) || client.inventorySent == bytes) {
             continue;
         }
         client.inventorySent = bytes;
@@ -181,7 +292,7 @@ void CoopSession::hostSendSheets() {
         }
         uint32_t id = hostControlledId(client);
         const bool sharedDialog = !freeMode() && _game.currentScreen() == Game::Screen::Conversation;
-        const bool observing = !freeMode() && (_game.party().controlledNpc() != kNpcPlayer || sharedDialog);
+        const bool observing = !freeMode() && (coopStorySpectates(_game) || sharedDialog);
         if (observing) {
             auto leader = _game.party().getLeader();
             id = sharedDialog && _pcSpeaker ? _pcSpeaker : (leader ? leader->id() : 0);
@@ -281,30 +392,39 @@ void CoopSession::onBark(const std::string &text, float duration) {
 void CoopSession::clientHandleInventory(const SharedInventory &inventory) {
     ++_inventoryUpdates;
     _inventoryCredits = inventory.credits;
-    if (freeMode()) {
-        // A guest's own credits, as the local party's: the store screen reads them.
-        auto &party = _game.party();
-        party.takeGold(party.gold());
-        party.giveGold(inventory.credits);
-    }
+    // Both inventory and store read the local party balance. The host
+    // selects the shared wallet in Story and the personal one in Story+.
+    auto &party = _game.party();
+    party.takeGold(party.gold());
+    party.giveGold(inventory.credits);
+    if (_game.isTSL() && !_config.midnightSignal && !_config.dedicated)
+        party.setCraftingMaterials(inventory.components, inventory.chemicals);
     auto player = _game.party().player();
     if (!player) {
         return;
     }
-    // The shared inventory lives on the host's player character, as on the
-    // host: this copy is what the client's own inventory, equipment and
-    // action bar screens list.
+    // The equipment UI lists party.player(), even for a personal Story+ bag.
+    // Joining from a loaded game reuses that object after character export.
+    // Discard leftover local copies before they can shadow or merge with
+    // authoritative stacks. Never infer ownership from a tag or template.
+    if (freeMode()) {
+        auto prior = player->items();
+        for (const auto &item : prior) {
+            if (item && !_invLocal.count(item->id()) && player->removeItemStack(item)) {
+                _game.destroyRuntimeObjectGraph(item);
+            }
+        }
+    }
     std::set<uint32_t> wanted;
     for (const auto &entry : inventory.items) {
         wanted.insert(entry.id);
     }
     for (auto it = _invHost.begin(); it != _invHost.end();) {
         auto local = _game.getObjectById<Item>(it->second);
-        if (!wanted.count(it->first) || !local) {
-            if (local) {
-                player->removeItemStack(local);
+        if (!wanted.count(it->first) || !local || local->owner() != player->id()) {
+            _invLocal.erase(it->second);
+            if (local && player->removeItemStack(local)) {
                 _game.destroyRuntimeObjectGraph(local);
-                _invLocal.erase(local->id());
             }
             it = _invHost.erase(it);
         } else {
@@ -321,17 +441,25 @@ void CoopSession::clientHandleInventory(const SharedInventory &inventory) {
             local.reset();
         }
         if (!local) {
-            local = _game.newItemFromBlueprint(entry.resref);
+            local = freeMode() ? _game.newItemFromBlueprint(entry.resref)
+                               : storyItem(entry.resref, entry.nameRef, entry.baseCost, entry.model);
             if (!local) {
                 continue;
             }
             local->setStackSize(entry.stack);
-            player->addItem(local);
+            player->addReplicatedStack(local);
             _invHost[entry.id] = local->id();
             _invLocal[local->id()] = entry.id;
         } else if (local->stackSize() != entry.stack) {
             local->setStackSize(entry.stack);
         }
+    }
+    // The local menu has already returned from the click. Refresh its cached
+    // rows only on an authoritative update, including when the bag arrives last.
+    if (_game.currentScreen() == Game::Screen::InGameMenu && _game._inGame) {
+        auto tab = _game._inGame->activeTab();
+        if (tab == InGameMenuTab::Equipment) _game._inGame->openEquipment();
+        if (tab == InGameMenuTab::Inventory) _game._inGame->openInventory();
     }
 }
 
@@ -339,6 +467,7 @@ void CoopSession::clientHandleSheet(const CharacterSheet &sheet) {
     ++_sheetUpdates;
     _sheet = sheet;
     _sheetValid = true;
+    auto previousEquipment = std::move(_equipHostIds);
     _equipHostIds.clear();
     for (const auto &entry : sheet.equipment) {
         _equipHostIds[entry.slot] = entry.id;
@@ -351,6 +480,10 @@ void CoopSession::clientHandleSheet(const CharacterSheet &sheet) {
         auto replica = _replicas.find(sheet.creature);
         if (replica != _replicas.end() && replica->second.localId == creature->id()) {
             CoopReplication::apply(_game, *creature, replica->second.state, kFieldVitals);
+        }
+        if (previousEquipment != _equipHostIds && _game.currentScreen() == Game::Screen::InGameMenu &&
+            _game._inGame && _game._inGame->activeTab() == InGameMenuTab::Equipment) {
+            _game._inGame->openEquipment();
         }
     }
 }
@@ -384,7 +517,7 @@ bool CoopSession::clientUseItem(const std::shared_ptr<Item> &localItem, uint32_t
     }
     uint32_t hostItem = localItem ? clientHostItemId(localItem->id()) : 0;
     if (!hostItem) {
-        showNotice(NoticeKind::Refusal, "That item is not in the shared inventory");
+        showNotice(NoticeKind::Refusal, freeMode() ? "Item unavailable. Reopen your inventory." : "That item is not in the shared inventory");
         return true;
     }
     Command command;
@@ -406,7 +539,7 @@ bool CoopSession::clientEquip(const std::shared_ptr<Item> &localItem, int slot) 
     if (localItem) {
         uint32_t hostItem = clientHostItemId(localItem->id());
         if (!hostItem) {
-            showNotice(NoticeKind::Refusal, "That item is not in the shared inventory");
+            showNotice(NoticeKind::Refusal, freeMode() ? "Item unavailable. Reopen your inventory." : "That item is not in the shared inventory");
             return true;
         }
         command.param = static_cast<int32_t>(hostItem);
@@ -450,7 +583,7 @@ static coopcontrol::WorldFacts sessionControlWorld(bool host, bool client, bool 
 uint32_t CoopSession::scriptActor(uint32_t objectId, const std::string &script) const {
     // The plateau airlock and dance floor act on the person who clicked.
     // Mapping a guest to the story PC would transport the host instead.
-    if ((script == "ms_winter" || script == "ms_use") && _game.module() && _game.module()->name() == "fb_midnight")
+    if ((script.rfind("ms_",0)==0) && _game.module() && _game.module()->name() == "fb_midnight")
         return objectId;
     // The rule is the control policy's (coopcontrol::scriptActorFor).
     auto world = sessionControlWorld(isHost(), isClient(), _config.dedicated, !freeMode() && _config.hostOnlyScenes);

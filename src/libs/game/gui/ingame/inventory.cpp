@@ -331,8 +331,17 @@ void InventoryMenu::setBacking(std::shared_ptr<IInventoryMenuBacking> backing) {
 void InventoryMenu::refreshItems() {
     if (!_controls.LB_ITEMS) return;
     _view = _backing ? _backing->readInventory(_filter) : InventoryView {};
+    _listedItems.clear();
+    rebuildList();
+}
+
+void InventoryMenu::rebuildList() {
+    if (!_controls.LB_ITEMS) return;
+    int index = _controls.LB_ITEMS->selectedItemIndex();
+    auto previous = index>=0 && size_t(index)<_listedItems.size() ? _listedItems[index].handle : 0;
     _controls.LB_ITEMS->clearItems();
     _listedItems = _view.items;
+    _browser.apply(_listedItems,[](const auto &i){return i.name;},[](const auto &i){return i.stackSize;},[](const auto &){return 0;});
     clearItemDescription();
     for (const auto &item : _listedItems) {
         ListBox::Item row;
@@ -344,7 +353,11 @@ void InventoryMenu::refreshItems() {
         _controls.LB_ITEMS->addItem(std::move(row));
     }
     if (!_listedItems.empty()) {
-        _controls.LB_ITEMS->setSelectedItemIndex(0);
+        auto found=std::find_if(_listedItems.begin(),_listedItems.end(),[&](const auto &i){return i.handle==previous;});
+        auto &list=*_controls.LB_ITEMS;
+        int selected=found==_listedItems.end()?0:int(found-_listedItems.begin());
+        list.setSelectedItemIndex(selected);
+        list.setItemOffset(std::max(0,selected-std::max(1,list.visibleItemCount())+1));
         updateItemDescription();
     }
 }

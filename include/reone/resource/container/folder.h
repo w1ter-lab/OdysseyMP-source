@@ -40,6 +40,10 @@ public:
 
     const std::unordered_set<ResourceId> &resourceIds() const override { return _resourceIds; }
 
+    std::string sourcePath(const ResourceId &id) const {
+        return _idToResource.at(id).path.u8string();
+    }
+
     // END IResourceContainer
 
 private:

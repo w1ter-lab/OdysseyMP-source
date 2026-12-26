@@ -5,6 +5,7 @@
 // the host checks against its own rules before applying.
 
 #include "reone/game/coopprogress.h"
+#include "reone/game/coopsession.h"
 
 #include <algorithm>
 #include <set>
@@ -405,7 +406,7 @@ CharacterSheet coopCharacterSheet(const Creature &creature, bool levelUpAllowed)
         }
         sheet.equipment.push_back({static_cast<uint8_t>(slot), item->id(), resref,
                                    item->upgrades(), static_cast<int16_t>(std::clamp(item->modelVariation(), -1, 1000)),
-                                   item->upgradeSlots()});
+                                   item->upgradeSlots(), item->localizedNameRef(), item->cost()});
     }
     return sheet;
 }
@@ -451,13 +452,18 @@ void applyCoopCharacterSheet(Game &game, Creature &creature, const CharacterShee
     for (const auto &entry : sheet.equipment) {
         slots.insert(entry.slot);
         auto have = creature.getEquippedItem(entry.slot);
-        if (have && boost::iequals(have->blueprintResRef(), entry.resref)) {
+        auto *coop = game.coop();
+        bool story = coop && !coop->freeMode();
+        if (have && boost::iequals(have->blueprintResRef(), entry.resref) &&
+            (!story || (have->cost() == entry.baseCost &&
+                        (entry.nameRef < 0 || have->localizedNameRef() == entry.nameRef)))) {
             equipmentChanged |= applyItemState(*have, entry);
             continue;
         }
         // Do not discard a valid worn item when a template is unavailable
         // or cannot occupy this slot. A later sheet can retry the replacement.
-        auto item = game.newItemFromBlueprint(entry.resref);
+        auto item = story ? coop->storyItem(entry.resref, entry.nameRef, entry.baseCost, entry.modelVariation)
+                          : game.newItemFromBlueprint(entry.resref);
         if (!item || !boost::iequals(item->blueprintResRef(), entry.resref) ||
             item->isNonEquippable() || !creature.canReplaceEquipment(entry.slot, item, creature)) {
             if (item) game.destroyRuntimeObjectGraph(item);

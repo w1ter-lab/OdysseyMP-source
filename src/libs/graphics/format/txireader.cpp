@@ -26,17 +26,32 @@ namespace reone {
 
 namespace graphics {
 
-void TxiReader::load(IInputStream &in) {
+bool TxiReader::load(IInputStream &in, const std::string &source) {
     auto reader = TextReader(in);
+    int lineNo = 0, rejected = 0;
+    bool accepted = false;
     while (auto line = reader.readLine()) {
-        if (!line) {
-            break;
-        }
+        ++lineNo;
+        if (lineNo == 1 && line->compare(0, 3, "\xef\xbb\xbf") == 0) line->erase(0, 3);
+        auto end = std::min(line->find('\0'), line->find("//"));
+        if (end != std::string::npos) line->resize(end);
+        boost::trim(*line);
+        if (line->empty() || line->front() == '#' || line->front() == ';') continue;
         std::vector<std::string> tokens;
-        auto trimmed = boost::trim_copy(*line);
-        boost::split(tokens, trimmed, boost::is_space(), boost::token_compress_on);
-        processLine(tokens);
+        boost::split(tokens, *line, boost::is_space(), boost::token_compress_on);
+        try {
+            processLine(tokens);
+            accepted = true;
+        } catch (const ValidationException &e) {
+            if (++rejected <= 8)
+                warn("Texture metadata " + source + " line " + std::to_string(lineNo) +
+                     " [" + tokens.front().substr(0, 48) + "] skipped: " + e.what(), LogChannel::Render);
+            // Do not shift font glyph indices after a malformed coordinate.
+            if (_state != State::None) throw;
+        }
     }
+    if (_state != State::None) throw ValidationException("Incomplete TXI coordinate table");
+    return accepted;
 }
 
 static Texture::ProcedureType parseProcedureType(const std::string &str) {
@@ -48,7 +63,7 @@ static Texture::ProcedureType parseProcedureType(const std::string &str) {
     } else if (str == "water") {
         result = Texture::ProcedureType::Water;
     } else {
-        warn("TXI: invalid procedure type: " + str);
+        throw ValidationException("Invalid procedure type: " + str);
     }
     return result;
 }
@@ -83,13 +98,13 @@ void TxiReader::processLine(const std::vector<std::string> &tokens) {
         } else if (key == "upperleftcoords") {
             _upperLeftCoordCount = parseInt(tokenAt(tokens, 1));
             reserveBounded(_features.upperLeftCoords, _upperLeftCoordCount);
-            _state = State::UpperLeftCoords;
+            if (_upperLeftCoordCount > 0) _state = State::UpperLeftCoords;
         } else if (key == "lowerrightcoords") {
             _lowerRightCoordCount = parseInt(tokenAt(tokens, 1));
             reserveBounded(_features.lowerRightCoords, _lowerRightCoordCount);
-            _state = State::LowerRightCoords;
+            if (_lowerRightCoordCount > 0) _state = State::LowerRightCoords;
         } else if (key == "proceduretype") {
-            _features.procedureType = parseProcedureType(tokenAt(tokens, 1));
+            _features.procedureType = parseProcedureType(boost::to_lower_copy(tokenAt(tokens, 1)));
         } else if (key == "numx") {
             _features.numX = parseInt(tokenAt(tokens, 1));
         } else if (key == "numy") {
@@ -136,8 +151,7 @@ Texture::Blending TxiReader::parseBlending(const std::string &s) const {
     } else if (lc == "punchthrough") {
         return Texture::Blending::PunchThrough;
     } else {
-        warn("TXI: unsupported blending: " + lc);
-        return Texture::Blending::None;
+        throw ValidationException("Unsupported blending: " + lc);
     }
 }
 

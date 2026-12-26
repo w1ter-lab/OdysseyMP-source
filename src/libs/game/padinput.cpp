@@ -188,7 +188,8 @@ bool PadBindings::reserved(GamepadButton button) {
 }
 
 bool PadBindings::bindable(KeyAction action) {
-    return keyActionInfo(action).remappable;
+    return action != KeyAction::CoopAid && action != KeyAction::CoopTrade &&
+           action != KeyAction::CoopRoster && keyActionInfo(action).remappable;
 }
 
 std::optional<KeyAction> PadBindings::actionFor(GamepadButton button) const {

@@ -1530,6 +1530,12 @@ void Game::consoleKey(const ConsoleArgs &args) {
     if (parsed.positional.empty() || parsed.positional.size() > 2) {
         throw std::runtime_error("Usage: key <name> [down|up]");
     }
+    if (parsed.positional.size()==2 && parsed.positional[0]=="text") {
+        input::Event event {input::EventType::Text};
+        event.text=parsed.positional[1];
+        _console.printLine(handle(event)?"text handled":"text ignored");
+        return;
+    }
     auto code = parseKeyName(parsed.positional[0]);
     if (code == input::KeyCode::Unknown) {
         throw std::runtime_error("key: unknown key " + parsed.positional[0]);
@@ -1553,7 +1559,7 @@ void Game::consolePointer(const ConsoleArgs &args) {
     HarnessArgs parsed(args);
     parsed.requireKnown({});
     if (parsed.positional.size() < 2 || parsed.positional.size() > 3) {
-        throw std::runtime_error("Usage: pointer <x> <y> [left|middle]");
+        throw std::runtime_error("Usage: pointer <x> <y> [left|down|up|middle|right|wheelup|wheeldown]");
     }
     int x = std::stoi(parsed.positional[0]);
     int y = std::stoi(parsed.positional[1]);
@@ -1561,12 +1567,17 @@ void Game::consolePointer(const ConsoleArgs &args) {
     bool handled = false;
     if (parsed.positional.size() == 3) {
         auto name = boost::to_lower_copy(parsed.positional[2]);
-        if (name != "left" && name != "middle") {
-            throw std::runtime_error("Usage: pointer <x> <y> [left|middle]");
+        if (name == "wheelup" || name == "wheeldown") {
+            handled = handle(input::Event::newMouseWheel(input::MouseWheelEvent(
+                0.f, name == "wheelup" ? 1.f : -1.f, input::MouseWheelDirection::Normal)));
+        } else {
+            if (name != "left" && name != "down" && name != "up" && name != "middle" && name != "right")
+                throw std::runtime_error("Usage: pointer <x> <y> [left|down|up|middle|right|wheelup|wheeldown]");
+            auto button = (name == "left" || name == "down" || name == "up") ? input::MouseButton::Left :
+                name == "right" ? input::MouseButton::Right : input::MouseButton::Middle;
+            if (name != "up") handled = handle(input::Event::newMouseButtonDown(input::MouseButtonEvent(button, true, 1, x, y)));
+            if (name != "down") handled = handle(input::Event::newMouseButtonUp(input::MouseButtonEvent(button, false, 1, x, y))) || handled;
         }
-        auto button = name == "left" ? input::MouseButton::Left : input::MouseButton::Middle;
-        handled = handle(input::Event::newMouseButtonDown(input::MouseButtonEvent(button, true, 1, x, y)));
-        handled = handle(input::Event::newMouseButtonUp(input::MouseButtonEvent(button, false, 1, x, y))) || handled;
     }
     std::string line = str(boost::format("pointer %d,%d handled=%d") % x % y % (handled ? 1 : 0));
     _console.printLine(line);
@@ -1590,6 +1601,8 @@ void Game::consoleGuiClick(const ConsoleArgs &args) {
         throw std::runtime_error("guiclick: the current screen has no GUI");
     }
     auto page = gui->inputPage();
+    if (!onPopup && _screen==Screen::CharacterGeneration && _charGen && _charGen->activeCreationPage())
+        page=_charGen->activeCreationPage()->inputPage();
     auto control = page->controlByTag(parsed.positional[0]);
     if (!control && _screen == Screen::InGameMenu && _inGame && _inGame->activeTab() == InGameMenuTab::Options &&
         _inGame->optionsMenu()) {

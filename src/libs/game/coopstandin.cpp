@@ -15,6 +15,7 @@
 
 #include "reone/game/autolevel.h"
 #include "reone/game/cameo.h"
+#include "reone/game/companionmission.h"
 #include "reone/game/coopcast.h"
 #include "reone/game/coopreplication.h"
 #include "reone/game/coopsession.h"
@@ -39,6 +40,15 @@ namespace reone {
 namespace game {
 
 // Rules and helpers
+
+bool coopStorySpectates(Game &game) {
+    auto &party = game.party();
+    if (party.controlledNpc() == kNpcPlayer) return false;
+    // Both the yacht rescue and the Dxun strike team have a playable group
+    // without the Exile. Keep the temporary leader with the host.
+    if (!game.isTSL() || !game.module() || party.getSize() < 2 || party.isSoloMode()) return true;
+    return !isCompanionSquadModule(game.module()->name());
+}
 
 const std::vector<CoopStandInSection> &coopStandInSections() {
     // From the survey of the K1 data (design note coop_standins). A section
@@ -362,7 +372,7 @@ bool CoopSession::hostGuestPlaysShepard(const std::string &module) const {
 }
 
 uint32_t CoopSession::hostControlledId(const HostClient &client) const {
-    if (!freeMode() && _game.party().controlledNpc() != kNpcPlayer) return 0;
+    if (!freeMode() && coopStorySpectates(_game)) return 0;
     if (client.slot.status == SlotStatus::Assigned) {
         return client.slot.creatureId;
     }
@@ -370,7 +380,7 @@ uint32_t CoopSession::hostControlledId(const HostClient &client) const {
 }
 
 SlotAssign CoopSession::hostEffectiveSlot(const HostClient &client) const {
-    if (!freeMode() && _game.party().controlledNpc() != kNpcPlayer) {
+    if (!freeMode() && coopStorySpectates(_game)) {
         SlotAssign slot;
         slot.status = SlotStatus::Waiting;
         return slot;
@@ -424,7 +434,7 @@ std::string CoopSession::hostStandInPause() const {
     if (_hostDefeated) {
         return "defeat";
     }
-    if (!freeMode() && _game.party().controlledNpc() != kNpcPlayer) return "scripted_character";
+    if (!freeMode() && coopStorySpectates(_game)) return "scripted_character";
     // The host's own screens (inventory, equipment, character, map, journal,
     // containers, stores, benches, saving) are personal: nobody else is held.
     // A group portrait needs the actual guests in frame. Keep the shared
@@ -606,7 +616,12 @@ std::shared_ptr<Creature> CoopSession::hostSpawnStandIn(HostClient &client, cons
             break;
         }
         standIn->setPosition(source.position() + glm::vec3(offset, 0.0f));
-        if (area.landObject(*standIn)) {
+        // A floor hit can put a guest against a wall at the 902MAL entrance.
+        // Require an unobstructed approach and a little space beyond the spawn.
+        const glm::vec3 lift(0.f, 0.f, 0.35f);
+        if (area.landObject(*standIn) &&
+            area.isStraightWalkClear(source.position() + lift,
+                                     standIn->position() + lift + glm::vec3(offset * 0.25f, 0.f), &source)) {
             placed = true;
         }
     }

@@ -1028,6 +1028,43 @@ static void appendSection(std::vector<std::string> &result, const Section &secti
 
 } // namespace
 
+EquipmentBonuses equipmentBonuses(const Item &item, ServicesView &services) {
+    DerivedProperties props;
+    std::vector<Section> sections;
+    addProperties(services, item, props, sections);
+    EquipmentBonuses result {};
+    result[0] = baseItemInt(services, item, {"baseac", "acbonus", "defbonus", "armorbonus", "armorclass"}).value_or(0) + props.defenseBonus;
+    result[1] = props.attackModifier;
+    result[2] = props.blasterBoltDeflection;
+    if (item.weaponType() != WeaponType::None && item.numDice() > 0 && item.dieToRoll() > 0) {
+        result[3] = item.numDice();
+        result[4] = item.numDice() * item.dieToRoll();
+    }
+    for (const auto &bonus : props.damageBonuses) {
+        result[3] += bonus.second.min;
+        result[4] += bonus.second.max;
+    }
+    for (const auto &[ability, value] : props.attributeBonuses)
+        if (ability >= 0 && ability < 6) result[5 + ability] = value;
+    // Mirror Creature::getSavingThrow: strongest bonus and penalty per item.
+    // A save against a specific hazard is not a general saving throw bonus.
+    std::array<int, 3> bonuses {}, penalties {};
+    for (const auto &property : item.properties()) {
+        if (!item.isPropertyActive(property)) continue;
+        auto type = static_cast<ItemProperty>(property.propertyName);
+        bool specific = type == ItemProperty::ImprovedSavingThrowSpecific || type == ItemProperty::DecreasedSavingThrowsSpecific;
+        if (!specific && (property.subtype != 0 ||
+            (type != ItemProperty::ImprovedSavingThrow && type != ItemProperty::DecreasedSavingThrows))) continue;
+        auto &target = type == ItemProperty::ImprovedSavingThrow || type == ItemProperty::ImprovedSavingThrowSpecific
+            ? bonuses : penalties;
+        int value = std::abs(propertyCostInt(services, property).value_or(0));
+        for (size_t s = 0; s < target.size(); ++s)
+            if (!property.subtype || property.subtype == s+1) target[s] = std::max(target[s], value);
+    }
+    for (size_t s = 0; s < bonuses.size(); ++s) result[11+s] = bonuses[s] - penalties[s];
+    return result;
+}
+
 std::vector<std::string> buildItemDescriptionLines(const Item &item, ServicesView &services) {
     std::vector<std::string> result;
     if (!item.localizedName().empty()) {

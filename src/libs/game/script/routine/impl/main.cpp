@@ -24,6 +24,7 @@
 #include "reone/game/d20/k2feats.h"
 #include "reone/game/d20/prestige.h"
 #include "reone/game/action/attackobject.h"
+#include "reone/game/action/startconversation.h"
 #include "reone/game/action/interactobject.h"
 #include "reone/game/action/unlockobject.h"
 #include "reone/game/d20/skills.h"
@@ -299,8 +300,20 @@ static Variable ExecuteScript(const std::vector<Variable> &args, const RoutineCo
 }
 
 static Variable ClearAllActions(const std::vector<Variable> &args, const RoutineContext &ctx) {
-    // Execute
-    getCaller(ctx)->clearAllActions();
+    auto caller = getCaller(ctx);
+    // k_301_heartbeat latches Visquis_Call before queuing Atton's one-shot
+    // call. A companion script can clear it in the same tick, before it runs.
+    // Only protect the pending handoff, never actions inside the scene.
+    if (caller->tag() == "atton" && ctx.game.module() &&
+        ctx.game.module()->name() == "301nar" && !ctx.game.isConversationActive()) {
+        for (const auto &action : caller->actions()) {
+            auto call = dyn_cast<StartConversationAction>(action);
+            if (call && call->dialogResRef() == "visquis") {
+                return Variable::ofNull();
+            }
+        }
+    }
+    caller->clearAllActions();
     return Variable::ofNull();
 }
 
@@ -2094,9 +2107,15 @@ static Variable GetTag(const std::vector<Variable> &args, const RoutineContext &
     // Load
     auto oObject = getObject(args, 0, ctx);
 
-    // Transform
-
-    // Execute
+    // 107PER's a_sithexit compares GetTag to the case-sensitive UTC literal.
+    // The four scenery runners have no death script. Counting them as real
+    // boarders corrupts the 25-trooper total and can restart turend in 005EBO.
+    // Keep normalized lookup keys and all other script return values intact.
+    if (oObject && oObject->tag() == "extrasith" &&
+        oObject->blueprintResRef() == "g_sithtroop009" &&
+        ctx.game.module() && ctx.game.module()->name() == "107per") {
+        return Variable::ofString("ExtraSith");
+    }
     return Variable::ofString(oObject->tag());
 }
 
@@ -5079,14 +5098,16 @@ static Variable ChangeToStandardFaction(const std::vector<Variable> &args, const
     auto oCreatureToChange = getObjectOrNull(args, 0, ctx);
     auto nStandardFaction = getInt(args, 1);
 
-    // Execute: only a standard (NPC) faction is taken, and a player character keeps its own;
-    // anything else is ignored rather than stopping the script.
-    auto creature = dyn_cast<Creature>(oCreatureToChange);
-    if (!creature || nStandardFaction <= (int)Faction::Invalid || nStandardFaction >= (int)Faction::Last ||
-        creature->isPC()) {
+    if (nStandardFaction <= (int)Faction::Invalid || nStandardFaction >= (int)Faction::Last) {
         return Variable::ofNull();
     }
-    creature->setFaction((Faction)nStandardFaction);
+    auto faction = static_cast<Faction>(nStandardFaction);
+    if (auto creature = dyn_cast<Creature>(oCreatureToChange)) {
+        if (!creature->isPC()) creature->setFaction(faction);
+    } else if (auto trigger = dyn_cast<Trigger>(oCreatureToChange); trigger && trigger->isTrapTrigger()) {
+        // 351NAR a_system51 switches the minefield to neutral on shutdown.
+        trigger->setTrapFaction(faction);
+    }
     return Variable::ofNull();
 }
 
@@ -6800,6 +6821,26 @@ static Variable GetPartyMemberByIndex(const std::vector<Variable> &args, const R
     // Load
     auto nIndex = getInt(args, 0);
 
+    // Floating mines poll the first party slots. Include remote characters
+    // even during solo sections, nearest first, without changing story scripts.
+    if (auto coop = ctx.game.coop(); coop && coop->isHost()) {
+        auto arg = ctx.execution.findArg(ArgKind::Caller);
+        auto caller = arg ? ctx.game.getObjectById(arg->objectId) : nullptr;
+        if (caller && caller->getOnHeartbeat() == "k_fmine_hbeat") {
+            if (auto leader = ctx.game.party().getLeader()) {
+                auto roster = coopForceParty(ctx.game, *leader);
+                if (!roster.empty()) {
+                    std::stable_sort(roster.begin(), roster.end(), [&](const auto &a, const auto &b) {
+                        if (a->isDead() != b->isDead()) return !a->isDead();
+                        return caller->getSquareDistanceTo(*a) < caller->getSquareDistanceTo(*b);
+                    });
+                    return Variable::ofObject(nIndex >= 0 && nIndex < static_cast<int>(roster.size())
+                        ? roster[nIndex]->id() : kObjectInvalid);
+                }
+            }
+        }
+    }
+
     auto members = coopSpellParty(ctx);
     if (!members.empty()) {
         return Variable::ofObject(nIndex >= 0 && nIndex < static_cast<int>(members.size())
@@ -6928,6 +6969,12 @@ static Variable BarkString(const std::vector<Variable> &args, const RoutineConte
     }
     float duration = barkDuration(text);
     info(str(boost::format("BarkString: %s: %s") % (oCreature ? oCreature->tag() : std::string("(general)")) % text));
+    if ((strRef & 0x7fff0000) == 0x10000000) {
+        auto caller = ctx.execution.findArg(ArgKind::Caller);
+        auto used = ctx.execution.findArg(ArgKind::LastUsedBy);
+        if (ctx.game.midnightCue(caller ? caller->objectId : 0, used ? used->objectId : 0, strRef))
+            return Variable::ofNull();
+    }
     ctx.game.setBarkBubbleText(text, duration);
     return Variable::ofNull();
 }
@@ -7350,6 +7397,18 @@ static Variable SetGlobalFadeIn(const std::vector<Variable> &args, const Routine
 }
 
 static Variable SetGlobalFadeOut(const std::vector<Variable> &args, const RoutineContext &ctx) {
+    // The Ravager boarding cut schedules a blackout 15 seconds ahead.
+    // Entry 5 (a_zukamand) already reveals the next shot if the dialogue
+    // advances early. A late blackout would persist into gameplay.
+    const auto &saved = ctx.execution.savedState;
+    if (saved && saved->program && saved->program->name() == "a_openingcs" &&
+        ctx.game.module() && ctx.game.module()->name() == "851nih") {
+        const int entry = ctx.game.activeConversationEntry();
+        if (ctx.game.lastConversation() != "851mand" || entry < 0 || entry >= 5) {
+            return Variable::ofNull();
+        }
+    }
+
     // Load
     auto fWait = getFloatOrElse(args, 0, 0.0f);
     auto fLength = getFloatOrElse(args, 1, 0.0f);
@@ -7610,7 +7669,7 @@ static Variable PlayRoomAnimation(const std::vector<Variable> &args, const Routi
     // Execute
     // Loops the room model's "scriptloopNN" animation in the current area.
     // Room models step in the fixed tick with every other model root.
-    if (module && module->area()) {
+    if (nAnimation >= 0 && module && module->area()) {
         module->area()->playRoomAnimation(sRoom, nAnimation);
     }
     return Variable::ofNull();

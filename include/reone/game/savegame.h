@@ -60,6 +60,7 @@ struct SaveRequest {
     std::string displayName;
     bool captureScreenshot {true};
     uint64_t requestId {0};
+    uint64_t queuedAtTick {0};
 };
 
 struct SaveResult {

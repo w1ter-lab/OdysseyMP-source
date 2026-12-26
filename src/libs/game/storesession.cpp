@@ -102,12 +102,18 @@ std::shared_ptr<Creature> StoreSession::customer() const {
 }
 
 int StoreSession::buyPrice(const Item &item) const {
+    if (auto *coop = _game.coop(); coop && coop->clientStoreOpen()) {
+        if (auto price = coop->clientStorePrice(item.id(), true)) return *price;
+    }
     auto store = _store.resolve();
     int markUp = (store ? store->markUp() : 100) + _bonusMarkUp;
     return applyPercent(partyItemValue(item), markUp);
 }
 
 int StoreSession::sellPrice(const Item &item) const {
+    if (auto *coop = _game.coop(); coop && coop->clientStoreOpen()) {
+        if (auto price = coop->clientStorePrice(item.id(), false)) return *price;
+    }
     auto store = _store.resolve();
     int markDown = (store ? store->markDown() : 100) + _bonusMarkDown;
     return applyPercent(partyItemValue(item), markDown);
@@ -130,6 +136,9 @@ std::shared_ptr<Object> StoreSession::partyInventory() const {
 }
 
 bool StoreSession::isSellable(const Item &item) const {
+    if (auto *coop = _game.coop(); coop && coop->clientStoreOpen()) {
+        return coop->clientStorePrice(item.id(), false).has_value();
+    }
     return !item.isEquipped() && !item.plotFlag() && !item.isCredits() && partyItemValue(item) > 0;
 }
 

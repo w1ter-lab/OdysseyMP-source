@@ -33,6 +33,7 @@ void Race(object start, object a, object b, int ticks) {
 void Pose(object who,float x,float y) {
     if (!GetIsObjectValid(who)) return;
     if (GetDistanceBetweenLocations(GetLocation(who),At(0.0,72.0,21.4))>11.0) return;
+    if (!GetIsPC(who)) AssignCommand(who,ClearAllActions());
     AssignCommand(who,ActionMoveToLocation(At(x,y,21.4),TRUE));
     AssignCommand(who,ActionDoCommand(SetFacing(180.0)));
 }
@@ -85,6 +86,11 @@ void Beat(object bench, int step, int serial) {
              (wave==3 && (beatIndex==1 || beatIndex==3));
     SetLocalNumber(bench,6,wave);
     SetLocalNumber(bench,7,spin ? 1 : 2);
+    if (beatIndex==3) {
+        object tech=GetObjectByTag("ms_passenger");
+        if (GetCurrentAction(tech)==ACTION_QUEUEEMPTY)
+            AssignCommand(tech,ActionPlayAnimation(ANIMATION_FIREFORGET_VICTORY1,1.0,1.5));
+    }
     if (beatIndex==0) AssignCommand(GetObjectByTag("ms_passenger2"),ActionPlayAnimation(ANIMATION_FIREFORGET_GREETING,1.0,1.5));
     object dancer=GetObjectByTag("ms_pilot");
     SetLocalBoolean(bench,5,FALSE);
@@ -106,12 +112,88 @@ void main() {
     object box=GetObjectByTag("ms_drift");
     object mop=GetObjectByTag("ms_clean");
     int phase=GetLocalNumber(world,0);
+    if(tag=="ms_wear"){Say(MS_GN_HAT);return;}
+    if(tag=="ms_service"){Say(MS_GN_SERVICE);return;}
+    if (tag=="ms_fuse") {
+        SetLocalBoolean(OBJECT_SELF,1,TRUE);
+        PlaySound("ms_chime");
+        Say(GetLocalBoolean(world,2)?MS_HEAT:MS_GN_FUSE);
+        return;
+    }
+    if (tag=="ms_tune") {
+        if(GetLocalBoolean(world,1)){Say(MS_RELAY);return;}
+        int freq=GetLocalNumber(OBJECT_SELF,1)%3+1;
+        SetLocalNumber(OBJECT_SELF,1,freq);
+        PlaySound(freq==2?"ms_chime":"ms_bass");
+        Say(freq==1?MS_GN_WEAK:(freq==2?MS_GN_STRONG:MS_GN_HIGH));
+        return;
+    }
     if (tag=="ms_back") {
         AssignCommand(user,JumpToLocation(At(6.7,71.9,21.4)));
         Say(MS_GN_IN);
         return;
     }
     if (phase<2 || phase==4) { Say(MS_GN_WAIT); return; }
+    if(tag=="ms_music"){
+        int song=(GetLocalNumber(OBJECT_SELF,1)+1)%4;
+        SetLocalNumber(OBJECT_SELF,1,song);
+        if(song==1){SetGlobalBoolean("FB_SHOW_A",TRUE);Say(MS_GN_SONG_A);}
+        else if(song==2){SetGlobalBoolean("FB_SHOW_B",TRUE);Say(MS_GN_SONG_B);}
+        else if(song==3){SetGlobalBoolean("FB_SHOW_C",TRUE);Say(MS_GN_SONG_C);}
+        else{SetGlobalBoolean("FB_SHOW_OFF",TRUE);Say(MS_GN_QUIET);}
+        return;
+    }
+    if(tag=="ms_sculpt"){
+        int step=GetLocalNumber(OBJECT_SELF,1);
+        if(step<2) {
+            object body=CreateObject(OBJECT_TYPE_PLACEABLE,step==0?"ms_sbody":"ms_shead",At(365.0,23.4,18.11));
+            if(!GetIsObjectValid(body)) return;
+            SetLocalNumber(OBJECT_SELF,1,step+1);
+            AssignCommand(user,ActionPlayAnimation(ANIMATION_LOOPING_USE_COMPUTER,1.0,1.2));
+            PlaySound(step==0?"ms_bass":"ms_chime");
+        }
+        Say(step==0?MS_GN_BASE:MS_GN_DOME);
+        return;
+    }
+    if(tag=="ms_present"){
+        if (!GetIsObjectValid(user)) return;
+        int wrapped=GetLocalNumber(user,7);
+        if(wrapped>0){
+            SetLocalNumber(user,7,0);
+            PlaySound("ms_chime");
+            Say(wrapped==1?MS_GN_SOCKS:(wrapped==2?MS_GN_RECEIPT:MS_GN_TICKET));
+            return;
+        }
+        object person=GetFirstObjectInArea(GetArea(OBJECT_SELF),OBJECT_TYPE_CREATURE);
+        object friend=OBJECT_INVALID;
+        float range=6.0;
+        while(GetIsObjectValid(person)){
+            if(person!=user && GetIsPC(person) && GetLocalNumber(person,7)==0){
+                float delta=GetDistanceBetweenLocations(GetLocation(person),GetLocation(OBJECT_SELF));
+                if(delta<range){friend=person;range=delta;}
+            }
+            person=GetNextObjectInArea(GetArea(OBJECT_SELF),OBJECT_TYPE_CREATURE);
+        }
+        if(!GetIsObjectValid(friend)){Say(MS_GN_NEAR);return;}
+        SetLocalNumber(friend,7,Random(3)+1);
+        AssignCommand(user,ActionDoCommand(LookAtTarget(friend)));
+        AssignCommand(user,ActionPlayAnimation(ANIMATION_FIREFORGET_GREETING,1.0,1.4));
+        Say(MS_GN_PRESENT);
+        return;
+    }
+    if(tag=="ms_toast"){
+        object guest=GetFirstObjectInArea(GetArea(OBJECT_SELF),OBJECT_TYPE_CREATURE);
+        while(GetIsObjectValid(guest)){
+            string who=GetTag(guest);
+            if((GetIsPC(guest)||who=="ms_pilot"||who=="ms_passenger"||who=="ms_passenger2") &&
+               GetDistanceBetweenLocations(GetLocation(guest),GetLocation(OBJECT_SELF))<12.0)
+                AssignCommand(guest,ActionPlayAnimation(ANIMATION_FIREFORGET_GREETING,1.0,1.7));
+            guest=GetNextObjectInArea(GetArea(OBJECT_SELF),OBJECT_TYPE_CREATURE);
+        }
+        SetGlobalBoolean("FB_SHOW_TOAST",TRUE);
+        Say(MS_GN_CHEERS);
+        return;
+    }
     if (tag=="ms_flight_case") {
         if (!GetLocalBoolean(box,5)) {
             CreateObject(OBJECT_TYPE_PLACEABLE,"ms_route_light",At(369.0,25.0,18.3));
@@ -228,24 +310,32 @@ void main() {
             CreateObject(OBJECT_TYPE_PLACEABLE,"ms_tree_stars",At(-0.75,76.0,21.4));
             SetLocalBoolean(OBJECT_SELF,1,TRUE);
         }
-        Say(MS_GN_DECOR);
+        int slot=GetLocalNumber(OBJECT_SELF,2);
+        if (GetIsObjectValid(user) && !GetLocalBoolean(user,22) && slot<8){
+            SetLocalBoolean(user,22,TRUE);
+            SetLocalNumber(OBJECT_SELF,2,slot+1);
+            float dx=IntToFloat(slot%4)*0.31;
+            CreateObject(OBJECT_TYPE_PLACEABLE,"ms_bauble",At(-1.16+dx,75.54,22.94+IntToFloat(slot/4)*0.42+dx*0.23));
+            PlaySound("ms_chime");
+            Say(MS_GN_STAR);
+        } else Say(MS_GN_DECOR);
     } else if (tag=="ms_snap") {
         if (GetLocalBoolean(OBJECT_SELF,1)) return;
         SetLocalBoolean(OBJECT_SELF,1,TRUE);
-        Pose(pilot,-2.0,74.4);
-        Pose(GetObjectByTag("ms_passenger"),1.7,74.4);
-        Pose(GetObjectByTag("ms_passenger2"),0.4,74.4);
+        Pose(pilot,-1.19,73.36);
+        Pose(GetObjectByTag("ms_passenger"),2.3,73.75);
+        Pose(GetObjectByTag("ms_passenger2"),0.25,73.85);
         object area=GetArea(OBJECT_SELF);
         object pc=GetFirstObjectInArea(area,OBJECT_TYPE_CREATURE);
         int n=0;
         while (GetIsObjectValid(pc)) {
             if (GetIsPC(pc)) {
-                Pose(pc,-0.65+IntToFloat(n%2)*1.3+IntToFloat(n/2)*1.0,72.5-IntToFloat(n/2)*0.85);
+                Pose(pc,-1.95+IntToFloat(n%4)*1.3+IntToFloat(n/4)*0.4,72.5-IntToFloat(n/4)*1.1);
                 n++;
             }
             pc=GetNextObjectInArea(area,OBJECT_TYPE_CREATURE);
         }
-        DelayCommand(4.0,Snapshot(OBJECT_SELF));
+        DelayCommand(5.5,Snapshot(OBJECT_SELF));
     } else if (tag=="ms_race") {
         if (GetIsObjectValid(GetObjectByTag("ms_fast"))) return;
         object a=CreateObject(OBJECT_TYPE_CREATURE,"ms_fast",At(3.5,65.1,21.4));

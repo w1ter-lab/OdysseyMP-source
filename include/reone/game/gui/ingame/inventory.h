@@ -16,6 +16,7 @@
  */
 
 #pragma once
+#include "reone/game/itembrowser.h"
 
 #include "../../presentationgui.h"
 #include "itemview.h"
@@ -53,6 +54,9 @@ public:
     void refreshItems();
 
 private:
+    friend class Game;
+    ItemBrowser _browser;
+    void rebuildList();
     struct Controls {
         std::shared_ptr<gui::Button> BTN_ALL;
         std::shared_ptr<gui::Button> BTN_ARMOR;

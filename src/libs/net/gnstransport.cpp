@@ -375,7 +375,7 @@ public:
                 event.data.assign(message.data, message.data + message.size);
                 copied = message.size;
             }
-            if (!_connections.count(event.connection) && _accepted.count(event.connection)) {
+            if (!_connections.count(event.connection) && _accepted.erase(event.connection)) {
                 // A peer may send as soon as it is connected, before
                 // our own Connected callback: the connection counts as
                 // connected now, or its first reliable message (the
@@ -473,7 +473,7 @@ public:
         switch (info->m_info.m_eState) {
         case k_ESteamNetworkingConnectionState_Connecting:
             if (_host) {
-                if (static_cast<int>(_connections.size()) >= _maxClients) {
+                if (static_cast<int>(_connections.size() + _accepted.size()) >= _maxClients) {
                     _sockets->CloseConnection(connection, 0, "session full", false);
                     break;
                 }

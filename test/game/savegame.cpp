@@ -1,6 +1,7 @@
 /* Copyright (c) 2026 The reone project contributors */
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -77,6 +78,21 @@ TEST(SaveScreenshot, center_crops_resamples_and_preserves_orientation_and_channe
     expectBgr(255, 0, 0, 255, 0);
     expectBgr(0, 255, 255, 0, 0);
     expectBgr(255, 255, 0, 255, 255);
+}
+
+TEST(SaveScreenshot, converts_float_scene_readback_to_clamped_rgb) {
+    const float pixel[] = {-0.1f, 0.5f, 1.2f, 0.f};
+    for (auto format : {graphics::PixelFormat::RGB16F, graphics::PixelFormat::RGBA16F}) {
+        ByteBuffer data((format == graphics::PixelFormat::RGB16F ? 3 : 4) * sizeof(float));
+        std::memcpy(data.data(), pixel, data.size());
+        auto encoded = encodeSaveScreenshot(1, 1, format, data);
+        ASSERT_EQ(encoded.size(), 18u + 256u * 256u * 3u);
+        EXPECT_EQ(static_cast<uint8_t>(encoded[18]), 255u);
+        EXPECT_EQ(static_cast<uint8_t>(encoded[19]), 128u);
+        EXPECT_EQ(static_cast<uint8_t>(encoded[20]), 0u);
+        data.pop_back();
+        EXPECT_THROW(encodeSaveScreenshot(1, 1, format, data), ValidationException);
+    }
 }
 
 TEST(SaveScreenshot, rejects_missing_malformed_and_unsupported_sources) {
@@ -472,8 +488,9 @@ std::shared_ptr<CoopSession> hostSession(Game &game) {
 
 TEST_F(SaveFixture, a_host_save_carries_the_loot_ledger_as_a_loose_file) {
     auto session = hostSession(*game);
-    session->lootLedger() = sampleLedger();
+    // Attaching restores the selected slot. Record loot in the active session.
     game->setCoopSession(session);
+    session->lootLedger() = sampleLedger();
 
     ASSERT_EQ(SaveStatus::Accepted, game->requestManualSave(13, "Loot").status);
     TestGameModule::processPendingSave(*game);
@@ -549,12 +566,14 @@ TEST_F(SaveFixture, a_save_without_a_ledger_or_with_a_damaged_one_starts_the_hos
 
     // An older save: no file at all.
     auto older = hostSession(*game);
+    older->lootLedger() = sampleLedger();
     game->setCoopSession(older);
     EXPECT_EQ(0, older->lootLedger().size());
 
     // A damaged file is ignored, not fatal.
     test::detail::writeFile(source / CoopLootLedger::kSaveFileName, "{\"version\":1,\"records\":[{\"module\":");
     auto damaged = hostSession(*game);
+    damaged->lootLedger() = sampleLedger();
     game->setCoopSession(damaged);
     EXPECT_EQ(0, damaged->lootLedger().size());
     game->setCoopSession(nullptr);

@@ -47,6 +47,8 @@ public:
         _resRef = guiResRef("leveluppnl");
     }
 
+    bool handle(const input::Event &event) override;
+
     void reset();
 
     void goToNextStep();

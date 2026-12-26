@@ -12,6 +12,6 @@ This work starts from McChaffeeFAF/kotor-coop at commit `36afec05e1395d3ec84be32
 
 The engine must load assets from the user's legitimate KOTOR II installation. Original game assets are not part of an OdysseyMP distribution.
 
-## Current status
+## Campaign source
 
-Force Bond uses OdysseyMP for Story and Story+. See the [project overview](README.md) and [build notes](ODYSSEYMP-BUILD.md). Campaign testing covers specific routes and continues across both modes.
+This tree builds the Story and Story+ campaign engine. It excludes the standalone authoring tools, editor preview and custom mission runtime. See the [project overview](README.md#whats-in-this-repository) for the release boundary and the [build guide](ODYSSEYMP-BUILD.md) for test instructions. Use identical builds for multiplayer tests.

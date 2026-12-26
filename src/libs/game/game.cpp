@@ -25,8 +25,10 @@
 #include "reone/game/autolevel.h"
 #include "reone/input/focus.h"
 
+#include "reone/game/companionmission.h"
 #include "reone/game/coopcommand.h"
 #include "reone/game/coopsession.h"
+#include "reone/game/pingwheel.h"
 #include "reone/net/steamtransport.h"
 #include "reone/game/savedgame.h"
 #include "reone/game/charactersaves.h"
@@ -56,6 +58,8 @@
 #include "reone/game/di/services.h"
 #include "reone/game/difficultyoptions.h"
 #include "reone/game/gui/hud.h"
+#include "reone/game/gui/store.h"
+#include "reone/game/gui/ingame/inventory.h"
 #include "reone/game/gui/sounds.h"
 #include "reone/game/location.h"
 #include "reone/game/party.h"
@@ -73,6 +77,9 @@
 #include "reone/graphics/di/services.h"
 #include "reone/graphics/font.h"
 #include "reone/graphics/format/tgawriter.h"
+#include "reone/system/stream/fileoutput.h"
+#include "reone/scene/node/modelnode.h"
+#include "reone/scene/node/model.h"
 #include "reone/graphics/meshregistry.h"
 #include "reone/graphics/model.h"
 #include "reone/graphics/modelnode.h"
@@ -878,7 +885,7 @@ void Game::initConsole() {
     registerConsoleCommand("guidump", "print named controls of the current screen: guidump <tag>...", &Game::consoleGuiDump);
     registerConsoleCommand("guishow", "show or hide a control of the current screen: guishow <tag> 0|1", &Game::consoleGuiShow);
     registerConsoleCommand("key", "press a key as the keyboard does (keymap applies): key <name> [down|up]", &Game::consoleKey);
-    registerConsoleCommand("pointer", "move the mouse pointer as the mouse does: pointer <x> <y> [middle]", &Game::consolePointer);
+    registerConsoleCommand("pointer", "move the mouse pointer as the mouse does: pointer <x> <y> [left|down|up|middle|right|wheelup|wheeldown]", &Game::consolePointer);
     registerConsoleCommand("options", "open an options page over the in-game Options, as its button does: options [status|open <panel>|back]", &Game::consoleOptions);
 
     registerConsoleCommand("setglobal", "set a global as a script does: setglobal number|boolean <name> <value>", &Game::consoleSetGlobal);
@@ -1040,6 +1047,19 @@ void Game::applyPadOutput(const PadOutput &output) {
     }
 }
 
+ItemBrowser *Game::itemBrowser() const {
+    if (!_coop || !isTSL() || _movie) return nullptr;
+    if (_screen==Screen::Store && _store) return &_store->_browser;
+    if (_screen==Screen::InGameMenu && _inGame && _inGame->activeTab()==InGameMenuTab::Inventory)
+        return &static_cast<InventoryMenu *>(_inGame->activeTabPage())->_browser;
+    return nullptr;
+}
+
+bool Game::itemSearchActive() const {
+    auto browser=itemBrowser();
+    return browser && browser->typing;
+}
+
 bool Game::handle(const input::Event &rawEvent) {
     // A release can arrive after chat, a dialogue or a menu took focus.
     if (_hud && rawEvent.type == input::EventType::KeyUp && _hud->handleRosterKey(rawEvent)) {
@@ -1064,9 +1084,169 @@ bool Game::handle(const input::Event &rawEvent) {
     }
 
     if (midnightLobbyVisible()) return handleMidnightLobby(rawEvent);
+    if (auto b=itemBrowser(); b && !isPopupVisible()) {
+        using E=input::EventType;
+        auto refresh=[&](bool reset=false) {
+            if (_screen==Screen::Store) _store->refresh();
+            else {
+                auto page=static_cast<InventoryMenu *>(_inGame->activeTabPage());
+                if (reset && page->_filter!=InventoryFilter::All) page->setFilter(InventoryFilter::All);
+                else page->rebuildList();
+            }
+        };
+        if (b->typing && rawEvent.type==E::Text) {
+            auto text=rawEvent.text;
+            if (b->query.size()+text.size()<=48 && text.find_first_of("\r\n\t")==std::string::npos) {
+                b->query+=text;
+                refresh();
+            }
+            return true;
+        }
+        if (b->typing && rawEvent.type==E::KeyDown) {
+            using K=input::KeyCode;
+            auto key=rawEvent.key.code;
+            if (key==K::Escape || key==K::Return) b->typing=false;
+            if (key==K::Backspace && !b->query.empty()) {
+                auto n=b->query.size()-1;
+                while (n && (b->query[n]&0xc0)==0x80) --n;
+                b->query.resize(n);
+                refresh();
+            }
+            return true;
+        }
+        if ((rawEvent.type==E::MouseButtonDown || rawEvent.type==E::MouseButtonUp) &&
+            rawEvent.button.button==input::MouseButton::Left) {
+            float u=std::min(_options.graphics.width/800.f,_options.graphics.height/540.f);
+            float x=(rawEvent.button.x-_options.graphics.width*.5f)/u,y=rawEvent.button.y/u;
+            int hit=-1;
+            for (int i=0;i<4;i++) if (y>=6 && y<35 && x>=b->edges[i] && x<b->edges[i+1]-4) hit=i;
+            if (rawEvent.type==E::MouseButtonDown) {
+                b->typing=false;
+                b->pressed=hit;
+                if (hit>=0) return true;
+            } else if (b->pressed>=0) {
+                int prev=b->pressed;
+                b->pressed=-1;
+                if (hit==prev) {
+                    if (hit==0) b->typing=true;
+                    if (hit==1) b->stacks=!b->stacks;
+                    if (hit==2) b->order=(b->order+1)%(_screen==Screen::Store?5:3);
+                    if (hit==3) *b={};
+                    if (hit) refresh(hit==3);
+                }
+                return true;
+            }
+        }
+    }
     // In the world, keys go through the player's bindings (keymap.2da
     // defaults): an action the game performs, or the key the existing
     // handlers expect for it (design note p1_ui, "Key bindings").
+    if (_coop && !_movie && _screen == Screen::InGame && !_chatInput.isOpen() &&
+        !isPopupVisible() && !_coop->exchangePanel().visible &&
+        rawEvent.type == input::EventType::KeyDown && _keymap.actionFor(rawEvent.key.code) == KeyAction::CoopAid) {
+        if (!rawEvent.key.repeat) _coop->aidKey();
+        return true;
+    }
+    if (_coop && _coop->freeMode() && !_movie && _screen == Screen::InGame &&
+        !_chatInput.isOpen() && !isPopupVisible()) {
+        using K = input::KeyCode;
+        using Action = CoopSession::ExchangeKey;
+        const auto &panel = _coop->exchangePanel();
+        if (panel.visible && panel.searching) {
+            if (rawEvent.type == input::EventType::Text) {
+                _coop->exchangeSearch(rawEvent.text);
+                return true;
+            }
+            if (rawEvent.type == input::EventType::KeyDown) {
+                auto k = rawEvent.key.code;
+                if (k == K::Backspace) _coop->exchangeSearch({},true);
+                else if (!rawEvent.key.repeat && (k == K::Return || k == K::Escape))
+                    _coop->exchangeKey(Action::Cancel);
+                return true;
+            }
+        }
+        if (rawEvent.type == input::EventType::KeyDown) {
+            auto key = rawEvent.key.code;
+            if (panel.visible) {
+                if (rawEvent.key.repeat && key != K::Up && key != K::Down && key != K::Left && key != K::Right)
+                    return true;
+                if (key >= K::Key0 && key <= K::Key9) {
+                    _coop->exchangeDigit(int(key) - int(K::Key0));
+                    return true;
+                }
+                switch (key) {
+                case K::I: _coop->exchangeKey(Action::Inspect); break;
+                case K::Tab: _coop->exchangeKey(Action::History); break;
+                case K::Backspace: _coop->exchangeDigit(-1); break;
+                case K::Up: _coop->exchangeKey(Action::Up); break;
+                case K::Down: _coop->exchangeKey(Action::Down); break;
+                case K::Left: _coop->exchangeKey(Action::Less); break;
+                case K::Right: _coop->exchangeKey(Action::More); break;
+                case K::Space: _coop->exchangeKey(Action::Toggle); break;
+                case K::Return: _coop->exchangeKey(Action::Submit); break;
+                case K::Escape: _coop->exchangeKey(Action::Cancel); break;
+                default: break;
+                }
+                return true;
+            }
+            if (_keymap.actionFor(key) == KeyAction::CoopTrade && !rawEvent.key.repeat) {
+                pingWheel() = {};
+                _coop->exchangeKey(Action::Open);
+                return true;
+            }
+        }
+        if (panel.visible || (panel.invited(_coop->chatNow()) && !relativeMouseMode() && !pingWheel().active(_coop.get(), _module))) {
+            using M = CoopSession::ExchangeMouse;
+            auto mouse = [&](M action, int x, int y) {
+                const auto &opt = _options.graphics;
+                float scale = std::min(opt.width/800.f, opt.height/540.f);
+                if (scale > 0) _coop->exchangeMouse(action,(x-opt.width*.5f)/scale,(y-opt.height*.5f)/scale);
+            };
+            // The invitation leaves camera, movement and clicks outside its buttons alone.
+            if (!panel.visible) {
+                if (rawEvent.type == input::EventType::MouseMotion)
+                    mouse(M::Move,rawEvent.motion.x,rawEvent.motion.y);
+                if ((rawEvent.type == input::EventType::MouseButtonDown || rawEvent.type == input::EventType::MouseButtonUp)
+                    && rawEvent.button.button == input::MouseButton::Left) {
+                    auto &b = rawEvent.button;
+                    bool down = rawEvent.type == input::EventType::MouseButtonDown;
+                    bool captured = panel.pressed >= 0;
+                    mouse(down ? M::Press : M::Release,b.x,b.y);
+                    if (down ? panel.pressed >= 0 : captured) {
+                        _pointer->setPressed(down);
+                        return true;
+                    }
+                }
+            } else if (rawEvent.type == input::EventType::MouseMotion) {
+                handleMouseMotion(rawEvent.motion);
+                mouse(M::Move,rawEvent.motion.x,rawEvent.motion.y);
+                return true;
+            }
+            else if (rawEvent.type == input::EventType::MouseWheel) {
+                float delta = rawEvent.wheel.y;
+                if (rawEvent.wheel.direction == input::MouseWheelDirection::Flipped) delta = -delta;
+                if (delta) mouse(delta>0 ? M::ScrollUp : M::ScrollDown,0,0);
+                return true;
+            }
+            else if (rawEvent.type == input::EventType::MouseButtonDown || rawEvent.type == input::EventType::MouseButtonUp) {
+                const auto &b = rawEvent.button;
+                bool down = rawEvent.type == input::EventType::MouseButtonDown;
+                if (b.button == input::MouseButton::Left) {
+                    _pointer->setPressed(down);
+                    mouse(down ? M::Press : M::Release,b.x,b.y);
+                } else if (!down && b.button == input::MouseButton::Right) mouse(M::Back,b.x,b.y);
+                return true;
+            }
+        }
+    }
+    if (pingWheel().active(_coop.get(), _module)) {
+        if (_screen != Screen::InGame || _movie || isPopupVisible() || _chatInput.isOpen()) {
+            pingWheel() = {};
+        } else if (rawEvent.type == input::EventType::KeyDown && rawEvent.key.code == input::KeyCode::Escape) {
+            pingWheel() = {};
+            return true;
+        }
+    }
     if (handleChatInput(rawEvent)) {
         return true;
     }
@@ -1092,6 +1272,7 @@ bool Game::handle(const input::Event &rawEvent) {
         auto translation = _keymap.translate(event.key.code);
         if (translation.dispatch) {
             if (event.type == input::EventType::KeyUp) {
+                if (*translation.dispatch == KeyAction::CoopPing) finishPing(false);
                 return true;
             }
             if (event.key.repeat || dispatchKeyAction(*translation.dispatch)) {
@@ -1113,11 +1294,14 @@ bool Game::isPopupVisible() const {
 }
 
 bool Game::relativeMouseMode() const {
+    if (midnightLobbyVisible()) return false;
     bool screenUsesIt = _screen == Screen::InGame || _screen == Screen::Turret;
-    return input::FocusTracker::allowRelativeMouse(_relativeMouseMode && screenUsesIt && !_movie, isPopupVisible() || _chatInput.isOpen(), true);
+    if (_coop && _coop->exchangePanel().visible && _screen == Screen::InGame) return false;
+    return input::FocusTracker::allowRelativeMouse(_relativeMouseMode && screenUsesIt && !_movie && !pingWheel().active(_coop.get(), _module), isPopupVisible() || _chatInput.isOpen(), true);
 }
 
 void Game::releaseHeldInput(const std::vector<input::Event> &releases) {
+    pingWheel() = {};
     if (_hud) _hud->cancelRosterPress();
     for (auto &event : releases) {
         if (isPopupVisible()) {
@@ -1239,6 +1423,12 @@ void Game::update(float frameTime) {
     float frameDt = frameTime * _gameSpeed;
     if (_coop) {
         _coop->pollNetwork();
+        // A campaign-complete Bye is final. Retire the replica outside
+        // network dispatch and let any local ending movie finish first.
+        if (_coop && _coop->isClient() && _endGameRequested && !_movie) {
+            _endGameRequested = false;
+            endCoopSession();
+        }
         if (_coop && _midnightWaiting) _coop->refreshMidnightLobby();
         else if (_coop && _module && _module->name() == kMidnightModule) _coop->refreshMidnightTask();
     }
@@ -1411,6 +1601,11 @@ void Game::tick(float dt) {
     if (_endGameRequested) {
         _endGameRequested = false;
         info("Game: the game has ended; returning to the main menu");
+        if (_coop && _coop->isHost() && !_hostingMidnightSignal) {
+            // EndGame is scripted, so the normal Quit button never runs.
+            _coop->_hostEnded = true;
+            endCoopSession();
+        }
         openMainMenu();
         return;
     }
@@ -1749,7 +1944,7 @@ bool Game::handleMouseMotion(const input::MouseMotionEvent &event) {
 bool Game::handleMouseButtonDown(const input::MouseButtonEvent &event) {
     if (event.button == input::MouseButton::Middle && _coop && !_movie && _screen == Screen::InGame) {
         // Co-op: the middle button pings, as the CoopPing key does.
-        pingAtCursor();
+        beginPing(true);
         return true;
     }
     if (event.button != input::MouseButton::Left) {
@@ -1765,6 +1960,7 @@ bool Game::handleMouseButtonDown(const input::MouseButtonEvent &event) {
 }
 
 bool Game::handleMouseButtonUp(const input::MouseButtonEvent &event) {
+    if (event.button == input::MouseButton::Middle) return finishPing(true);
     if (event.button != input::MouseButton::Left) {
         return false;
     }
@@ -2245,6 +2441,15 @@ bool Game::loadPreparedModule(
                 return;
             }
 
+            // Older post-boarding saves left the fallback Visas on deck
+            // after a_end_openingcs added Mandalore but failed to add her.
+            if (initialSaveRestore && name == "851nih" && isTSL() &&
+                _party.isMember(2) && !_party.isMemberAvailable(9)) {
+                auto visas = dyn_cast<Creature>(destination->area()->getObjectByTag("visasmarr"));
+                if (visas && visas->blueprintResRef() == "p_visas" && _party.addMember(9, visas)) {
+                    info("Restored stranded Ravager Visas to the party");
+                }
+            }
             info("Module '" + name + "' loaded successfully");
             deleteSaveGroupOnEnter(name);
             if (!initialSaveRestore) {
@@ -2689,23 +2894,9 @@ bool Game::restoreSaveLoad(PreparedSaveLoad prepared) {
         deserializeInventory(*prepared.inventory);
     }
 
-    if (_coop && _coop->isHost()) {
-        auto source = _services.resource.director.saveSlotDescriptor();
-        std::vector<uint8_t> guestBytes;
-        if (source) {
-            auto filePath = source->directory / kGuestCheckpointFile;
-            std::error_code ec;
-            if (std::filesystem::is_regular_file(filePath, ec)) {
-                auto size = std::filesystem::file_size(filePath);
-                if (size > 700000) throw ValidationException("Co-op guest checkpoint is too large");
-                std::ifstream file(filePath, std::ios::binary);
-                if (!file) throw ValidationException("Cannot read co-op guest checkpoint");
-                guestBytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
-                if (file.bad()) throw ValidationException("Cannot read co-op guest checkpoint");
-            }
-        }
-        _coop->restoreGuestCheckpoint(guestBytes);
-    }
+    // A live reload (including a party wipe) keeps the network session.
+    // Restore the guests and their loot from the same slot before any autosave.
+    restoreCoopLootFromSave();
     return loadPreparedModule(
         std::move(prepared.destination),
         std::move(entry),
@@ -2889,6 +3080,28 @@ void Game::publishPartyRuntimeState(
 
     _party.setPlayer(modulePlayer);
     _party.setActualPlayer(actualPlayer);
+    // Mod_PlayerList omits carried items. For a controlled companion (e.g.
+    // T3 on Peragus), inventory.res belongs to the parked protagonist and
+    // the companion's own bag lives in its detached roster record. Binding
+    // the module creature below bypasses normal roster materialization.
+    if (isTSL() && partyState.controlledNpc >= 0 && modulePlayer != actualPlayer &&
+        modulePlayer->items().empty() && !modulePlayer->tag().empty() &&
+        _party.isRosterAvailable({RosterKind::Npc, partyState.controlledNpc})) {
+        const auto name = "availnpc" + std::to_string(partyState.controlledNpc);
+        std::shared_ptr<Gff> roster;
+        try {
+            roster = decodeSaveGff(
+                _services.resource.director.findSaveWorking(ResourceId(name, ResType::Utc)));
+        } catch (const std::exception &e) {
+            warn("Game: invalid " + name + ".utc: " + std::string(e.what()));
+        }
+        if (roster && boost::iequals(roster->getString("Tag"), modulePlayer->tag()) &&
+            roster->has("ItemList") && !roster->getList("ItemList").empty()) {
+            modulePlayer->deserializeOwnedItems(
+                *roster, SerializedIdentityContext::detachedRecord(name + ".utc"),
+                SaveRecordOriginKind::ContainedItem);
+        }
+    }
     if (partyState.controlledNpc != -1 &&
         !_party.bindRosterCreature(
             {RosterKind::Npc, partyState.controlledNpc}, modulePlayer)) {
@@ -3208,9 +3421,15 @@ void Game::deserializePartyMembers(resource::Gff &ptGff) {
     auto actualPlayer = _party.actualPlayer();
     // A zero-member controlled-NPC PARTYTABLE is used by retail K2 prologue
     // saves for an NPC operating alone while the canonical PC remains in
-    // limbo. Non-empty lists retain the usual implicit canonical PC member.
+    // limbo. On Goto's yacht and Dxun, PT_MEMBERS includes the other
+    // companions but the Exile is absent. During load use the incoming module
+    // identity, since the current scene may belong to a different area.
+    const auto identity = _party.player()->serializedObjectIdentity();
+    const bool companionSquad = isTSL() && identity &&
+        isCompanionSquadModule(identity->context.identityNamespace) &&
+        _party.controlledNpc() != kNpcPlayer && actualPlayer != _party.player();
     const bool canonicalPlayerIsActive =
-        _party.persistedState().controlledNpc == -1 || !savedMembers.empty();
+        _party.persistedState().controlledNpc == -1 || (!savedMembers.empty() && !companionSquad);
     if (canonicalPlayerIsActive && actualPlayer && !_party.isMember(*actualPlayer)) {
         _party.addMember(kNpcPlayer, actualPlayer);
     }
@@ -4302,7 +4521,29 @@ std::optional<float> Game::remainingEffectDuration(
     return static_cast<float>(remainingSeconds);
 }
 
+namespace {
+struct HolidayView {
+    std::weak_ptr<Module> world;
+    std::chrono::steady_clock::time_point credits{}, vision{}, toast{};
+    std::map<scene::SceneNode *, std::weak_ptr<scene::ModelSceneNode>> cups;
+};
+thread_local HolidayView holiday;
+struct WinterStyle {
+    std::weak_ptr<scene::SceneNode> headBody;
+    std::weak_ptr<scene::ModelSceneNode> cap;
+    bool loaded=false;
+    bool wear=false;
+};
+thread_local WinterStyle winterStyle;
+}
 void Game::renderGUI() {
+    if(_screen==Screen::InGame && _coop && _module && _module->name()==kMidnightModule &&
+        holiday.world.lock()==_module && holiday.credits.time_since_epoch().count() &&
+        std::chrono::steady_clock::now()-holiday.credits<std::chrono::seconds(6) &&
+        _coop->_midnightTask.size()>=14 && !isPopupVisible()){
+        renderMidnightLobby();
+        return;
+    }
     _services.graphics.uniforms.setGlobals([this](auto &globals) {
         globals.reset();
         globals.projection = glm::ortho(
@@ -4336,6 +4577,28 @@ void Game::renderGUI() {
         if (!badges::pending.empty() && !_movie && !isPopupVisible())
             BadgePanel{}.render(*this, _services, nullptr, true);
     }
+    // Keep the frame clear for the group portrait, on every peer.
+    if (_screen==Screen::Conversation && _conversation && _module && _module->name()==kMidnightModule) {
+        auto shot=_conversation->inspectionState();
+        if (shot.dialog && shot.dialog->resRef=="ms_photo") {
+
+            static thread_local bool saved=false;
+            if (shot.entry==shot.dialog->entries.data()) saved=false;
+            if(!saved && shot.dialog->entries.size()>1 && shot.entry==&shot.dialog->entries[1]){
+                saved=true;
+                try {
+                    auto path=badges::file().parent_path()/"MidnightPhotos";
+                    std::filesystem::create_directories(path);
+                    path/="Crew-"+std::to_string(std::chrono::system_clock::now().time_since_epoch().count())+".tga";
+                    auto photo=_services.graphics.context.captureScreen(_options.graphics.width,_options.graphics.height);
+                    auto stream=FileOutputStream(path);
+                    TgaWriter(photo).save(stream);
+                    info("Midnight photo saved "+path.string());
+                } catch(const std::exception &e){warn("Midnight photo failed "+std::string(e.what()));}
+            }
+            return;
+        }
+    }
     if (!gameplayHUD) {
         auto gui = getScreenGUI();
         if (gui) {
@@ -4351,6 +4614,7 @@ void Game::renderGUI() {
         auto font = _services.resource.fonts.get("fb_cyrillic");
         const bool ru = font && language && std::string_view(language) == "ru";
         std::string text;
+        std::map<int, std::vector<std::string>> replyVotes;
         if (conversationLabel) {
             auto actor = _coop->isClient()
                 ? _coop->localObjectForHost(_coop->pcSpeaker() ? _coop->pcSpeaker() : _coop->controlledHostId())
@@ -4373,6 +4637,22 @@ void Game::renderGUI() {
                               : (terminal ? u8"\u0422\u0435\u0440\u043c\u0438\u043d\u0430\u043b\u043e\u043c \u0443\u043f\u0440\u0430\u0432\u043b\u044f\u0435\u0442: " : u8"\u0414\u0438\u0430\u043b\u043e\u0433 \u0432\u0435\u0434\u0451\u0442: ") + name;
             else text = own ? (terminal ? "You control the terminal" : "You lead the dialogue")
                             : (terminal ? "Terminal controlled by: " : "Dialogue led by: ") + name;
+            auto prompt = _coop->_votePrompt;
+            if (prompt.round && prompt.fingerprint == _coop->voteFingerprint()) {
+                if (_coop->isClient()) {
+                    text = ru ? u8"Выбор за хостом" : "Host decides";
+                    if (prompt.choice)
+                        replyVotes[prompt.choice].push_back(ru ? u8"Вы" : "You");
+                    else
+                        text = ru ? u8"Выберите ответ для голосования" : "Select a reply to vote";
+                } else {
+                    for (auto &[key, c] : _coop->_clients) {
+                        auto it = _coop->_votes.find(c.clientId);
+                        if (it != _coop->_votes.end() && it->second)
+                            replyVotes[it->second].push_back(c.name);
+                    }
+                }
+            }
         } else {
             std::string name = _coop->isHost() ? _coop->_config.playerName : std::string();
             if (pazaakLabel) {
@@ -4417,6 +4697,50 @@ void Game::renderGUI() {
                         renderDeveloperRect(pos, {2.0f * scale, height}, {0.1f, 0.85f, 0.7f, 1.0f});
                         font->render(text, {pos.x + padding, pos.y + 7.0f * scale, 0.0f},
                                      glm::vec3(0.7f, 0.95f, 0.87f), TextGravity::RightBottom, scale);
+                        if (!replyVotes.empty()) {
+                            const auto &list = _dialog->replyList();
+                            if (!list.isVisible()) return;
+                            const float rowScale = list.protoItem().scale();
+                            for (auto &[choice, names] : replyVotes) {
+                                int row = choice - 1 - list.getItemOffset();
+                                if (row < 0 || row >= list.visibleItemCount()) continue;
+                                auto rect = list.visibleItemExtent(row);
+                                float right = rect.left - 10.0f * rowScale;
+                                if (auto bar = list.scrollBarOrNull(); bar && bar->isVisible())
+                                    right = std::min(right, bar->extent().left - 5.0f * rowScale);
+                                const float limit = right - 6.0f;
+                                if (limit <= 0) continue;
+                                float size = std::min(rowScale, list.protoItem().text().font->height() *
+                                                      rowScale / std::max(1.0f, float(font->height())));
+                                // Fit as many complete names as possible before the overflow count.
+                                // Connection IDs are random, so break width ties by name.
+                                std::sort(names.begin(), names.end(), [&](const auto &a, const auto &b) {
+                                    auto wa = font->measure(a, size);
+                                    auto wb = font->measure(b, size);
+                                    return wa == wb ? a < b : wa < wb;
+                                });
+                                std::string label;
+                                for (size_t i = 0; i < names.size(); ++i) {
+                                    auto next = label.empty() ? names[i] : label + ", " + names[i];
+                                    auto tail = i + 1 == names.size() ? "" : " +" + std::to_string(names.size() - i - 1);
+                                    if (font->measure(next + tail, size) > limit) {
+                                        if (!i) {
+                                            while (!next.empty() && font->measure(next + "..." + tail, size) > limit) {
+                                                size_t end = next.size() - 1;
+                                                while (end && (uint8_t(next[end]) & 0xc0) == 0x80) --end;
+                                                next.resize(end);
+                                            }
+                                            label = next + "..." + tail;
+                                        } else label += " +" + std::to_string(names.size() - i);
+                                        break;
+                                    }
+                                    label = next;
+                                }
+                                float mid = rect.top + list.protoItem().text().font->height() * rowScale * 0.5f;
+                                font->render(label, {right, mid, 0.0f}, glm::vec3(1.0f, 0.83f, 0.48f),
+                                             TextGravity::LeftCenter, size);
+                            }
+                        }
                     });
                 });
             });
@@ -4424,54 +4748,72 @@ void Game::renderGUI() {
     }
     if (_coop && !_movie && _screen == Screen::InGame) {
         const auto ready = _coop->isHost() ? _coop->_ready.message(_coop->hostNow()) : _coop->_clientReady;
+        // The arrival fade covers the minimap until the first authoritative snapshot.
+        // Keep connection feedback visible without revealing the unfinished scene.
+        if (_coop->isClient() && _globalFade.renderOpacity(tickAlpha()) > .5f) {
+            const bool reconnecting = _coop->joinProgress() == CoopSession::JoinProgress::Reconnecting;
+            if (reconnecting || (!_paused && _coop->waitingForHostData())) {
+                auto font = _services.resource.fonts.get("fb_cyrillic");
+                if (!font) font = _services.resource.fonts.get("fnt_console");
+                if (font) {
+                    const auto *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
+                    const bool ru = language && std::string_view(language) == "ru";
+                    const auto label = reconnecting ? (ru ? "Переподключение..." : "Reconnecting...") :
+                        (ru ? "Ждём данные хоста" : "Waiting for host");
+                    const auto &screen = _options.graphics;
+                    const float u = std::min(screen.width / 960.f, screen.height / 540.f);
+                    const float scale = 26.f * u / font->height();
+                    auto &context = _services.graphics.context;
+                    context.withDepthTestMode(DepthTestMode::None, [&]() {
+                        context.withDepthMask(false, [&]() {
+                            context.withBlendMode(BlendMode::Normal, [&]() {
+                                font->render(label, {screen.width*.5f, screen.height*.72f, 0.f},
+                                             glm::vec4(1.f,.8f,.42f,1.f), TextGravity::CenterCenter, scale);
+                            });
+                        });
+                    });
+                }
+            }
+        }
         if (ready.state == net::ReadyState::Active) {
             auto font = _services.resource.fonts.get("fb_cyrillic");
             if (!font) {
                 font = _services.resource.fonts.get("fnt_console");
             }
             if (font) {
-                const char *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
-                const std::string_view lang = language ? language : "";
-                auto label = [lang](const char *en, const char *ru) {
-                    return lang == "ru" ? ru : en;
-                };
-                std::vector<std::string> lines;
-                lines.push_back(label("Party readiness", u8"\u0413\u043e\u0442\u043e\u0432\u043d\u043e\u0441\u0442\u044c \u0433\u0440\u0443\u043f\u043f\u044b") +
-                                std::string(" (") + std::to_string(ready.secondsLeft) + "s)");
-                for (const auto &player : ready.players) {
-                    const char *status = label("Waiting", u8"\u041e\u0436\u0438\u0434\u0430\u043d\u0438\u0435");
-                    if (player.answer == net::ReadyAnswer::Ready) {
-                        status = label("Ready", u8"\u0413\u043e\u0442\u043e\u0432");
-                    } else if (player.answer == net::ReadyAnswer::NotReady) {
-                        status = label("Not ready", u8"\u041d\u0435 \u0433\u043e\u0442\u043e\u0432");
-                    } else if (player.busy) {
-                        status = label("Busy", u8"\u0417\u0430\u043d\u044f\u0442");
+                const auto *language=std::getenv("FORCEBOND_GAME_LANGUAGE");
+                const bool ru=language && std::string_view(language)=="ru";
+                auto rows=_coop->travelRows(ru);
+                if (rows.empty()) {
+                    rows.emplace_back(ru?"Готовность группы":"Party readiness",std::to_string(ready.secondsLeft)+(ru?" с":" s"));
+                    for (const auto &p:ready.players) {
+                        auto state=p.busy?(ru?"Занят":"Busy"):
+                            p.answer==net::ReadyAnswer::Ready?(ru?"Готов":"Ready"):
+                            p.answer==net::ReadyAnswer::NotReady?(ru?"Не готов":"Not ready"):(ru?"Ждём ответ":"Waiting");
+                        rows.emplace_back(p.name,state);
                     }
-                    lines.push_back(player.name + " - " + status);
                 }
-                float scale = std::max(0.75f, std::min(_options.graphics.width / 1280.0f,
-                              _options.graphics.height / 720.0f) * _options.graphics.guiTextScale);
-                float width = 0.0f;
-                for (const auto &line : lines) {
-                    width = std::max(width, font->measure(line, scale));
-                }
-                const float maxWidth = _options.graphics.width * 0.42f;
-                if (width > maxWidth) {
-                    scale *= maxWidth / width;
-                    width = maxWidth;
-                }
-                const float padding = 10.0f * scale;
-                const float rowHeight = font->height() * scale + 4.0f * scale;
-                const glm::vec2 pos(12.0f * scale, 8.0f * scale);
-                auto &context = _services.graphics.context;
-                context.withDepthTestMode(DepthTestMode::None, [&]() {
-                    context.withDepthMask(false, [&]() {
-                        context.withBlendMode(BlendMode::Normal, [&]() {
-                            renderDeveloperRect(pos, {width + 2.0f * padding,
-                                lines.size() * rowHeight + 2.0f * padding}, {0.015f, 0.055f, 0.06f, 0.94f});
-                            for (size_t row = 0; row < lines.size(); ++row) {
-                                font->render(lines[row], {pos.x + padding, pos.y + padding + row * rowHeight, 0.0f},
-                                    glm::vec3(0.7f, 0.95f, 0.87f), TextGravity::RightBottom, scale);
+                const auto &screen=_options.graphics;
+                const float u=std::min(screen.width/960.f,screen.height/540.f);
+                const float width=208*u, x=screen.width-width-9*u, y=screen.height*.256f, line=22*u;
+                const glm::vec3 green(.26f,.92f,.77f),gold(1.f,.82f,.47f);
+                auto &context=_services.graphics.context;
+                context.withDepthTestMode(DepthTestMode::None,[&](){
+                    context.withDepthMask(false,[&](){
+                        context.withBlendMode(BlendMode::Normal,[&](){
+                            renderDeveloperRect({x,y},{width,line*rows.size()+8*u},{.016f,.06f,.065f,.94f});
+                            renderDeveloperRect({x,y},{2*u,line*rows.size()+8*u},{.26f,.92f,.77f,1.f});
+                            auto text=[&](const std::string &value,float left,float top,float room,glm::vec3 color,bool right){
+                                float scale=std::min(19*u*screen.guiTextScale/font->height(),room/std::max(1.f,float(font->measure(value,1.f))));
+                                scale=std::min(scale,(line-3*u)/font->height());
+                                const float offset=right?room-font->measure(value,scale):0.f;
+                                font->render(value,{left+offset,top+(line-font->height()*scale)*.5f,0.f},color,TextGravity::RightBottom,scale);
+                            };
+                            for (size_t i=0;i<rows.size();++i) {
+                                auto &[name,status]=rows[i];
+                                float top=y+4*u+i*line;
+                                text(name,x+8*u,top,(i?97:144)*u,i?glm::vec3(.9f,.96f,.96f):gold,false);
+                                text(status,x+(i?108:156)*u,top,(i?92:44)*u,!i || status==(ru?"Готов":"Ready")?green:gold,true);
                             }
                         });
                     });
@@ -4481,8 +4823,56 @@ void Game::renderGUI() {
     }
     if (midnightLobbyVisible() || (_coop && _module && _module->name()==kMidnightModule &&
         _screen==Screen::InGame && !_movie && _cameraType==CameraType::ThirdPerson &&
-        _coop->_midnightTask.size()==14 && (!_confirmPopup || !_confirmPopup->isVisible())))
+        _coop->_midnightTask.size()>=14 && (!_confirmPopup || !_confirmPopup->isVisible())))
         renderMidnightLobby();
+    if (auto b=itemBrowser()) {
+        auto font=_services.resource.fonts.get("fb_cyrillic");
+        if (!font) font=_services.resource.fonts.get("fnt_console");
+        if (font) {
+            auto language=std::getenv("FORCEBOND_GAME_LANGUAGE");
+            bool ru=language && std::string_view(language)=="ru";
+            const char *en[]={"Default order","Name A-Z","Quantity (high)","Price (low)","Price (high)"};
+            const char *local[]={"По умолчанию","По названию","По количеству","Цена по возр.","Цена по убыв."};
+            std::string labels[]={ (b->query.empty()?std::string(ru?"Поиск":"Search"):b->query)+(b->typing?" |":""),
+                b->stacks ? (ru?"Только стопки":"Stacks only") : (ru?"Все предметы":"All items"),
+                std::string(ru?local[b->order]:en[b->order])+" >",ru?"Сброс":"Reset"};
+            labels[0]+="   ("+std::to_string(b->matches)+")";
+            float u=std::min(_options.graphics.width/800.f,_options.graphics.height/540.f);
+            auto &ctx=_services.graphics.context;
+            ctx.withDepthTestMode(DepthTestMode::None,[&](){
+                ctx.withDepthMask(false,[&](){
+                    ctx.withBlendMode(BlendMode::Normal,[&](){
+                        if (_screen==Screen::InGameMenu && _coop->hasLobbyRules()) {
+                            const auto &totals = _party.persistedState();
+                            const float left = _options.graphics.width*.5f + u*b->edges[4];
+                            const float width = _options.graphics.width-left-6*u;
+                            const std::string rows[] = {
+                                std::string(ru ? "Компоненты: " : "Components: ") + std::to_string(totals.itemComponent),
+                                std::string(ru ? "Химикаты: " : "Chemicals: ") + std::to_string(totals.itemChemical)
+                            };
+                            renderDeveloperRect({left,6*u},{width,29*u},{.008f,.07f,.07f,1});
+                            for (int row=0; row<2; ++row) {
+                                float scale=std::min(12*u/font->height(),(width-6*u)/std::max(1.f,font->measure(rows[row],1.f)));
+                                font->render(rows[row],{left+width*.5f,(13+14*row)*u,0},
+                                             {.95f,.83f,.55f,1},TextGravity::CenterCenter,scale);
+                            }
+                        }
+                        for (int i=0;i<4;++i) {
+                            float x=_options.graphics.width*.5f+u*b->edges[i],w=u*(b->edges[i+1]-b->edges[i]-4);
+                            bool active=i==b->pressed || (i==0 && (b->typing || !b->query.empty())) ||
+                                (i==1 && b->stacks) || (i==2 && b->order);
+                            auto color=_screen==Screen::Store?glm::vec4(1,.8f,.34f,1):glm::vec4(.17f,.91f,.8f,1);
+                            renderDeveloperRect({x,6*u},{w,29*u},active?color:color*.7f);
+                            renderDeveloperRect({x+1,6*u+1},{w-2,29*u-2},_screen==Screen::Store?
+                                glm::vec4(.08f,.055f,.018f,1):glm::vec4(.008f,.07f,.07f,1));
+                            float scale=std::min(16*u/font->height(),(w-10*u)/std::max(1.f,font->measure(labels[i],1.f)));
+                            font->render(labels[i],{x+w*.5f,20*u,0},active?glm::vec4(1):color,TextGravity::CenterCenter,scale);
+                        }
+                    });
+                });
+            });
+        }
+    }
     if (_confirmPopup && _confirmPopup->isVisible()) {
         _confirmPopup->render();
         // Over a pop-up the pointer is the plain one, whatever the world
@@ -4502,6 +4892,8 @@ void Game::recordSoundCue(const std::string &category, const std::string &resRef
     debug("Sound cue " + category + ": " + resRef, LogChannel::Audio);
 }
 
+// Keep short, non-blocking station lines out of the next conversation.
+static thread_local std::weak_ptr<audio::AudioSource> stationVoice;
 std::shared_ptr<audio::AudioSource> Game::playSoundCue(
     const std::string &category,
     const std::string &resRef,
@@ -4517,6 +4909,10 @@ std::shared_ptr<audio::AudioSource> Game::playSoundCue(
                         category == "swingtwirl" || category == "clash" || category == "parry" || category == "fall";
     if (combat && _coop && _coop->isClient()) {
         return nullptr; // The host sends the actual cue and its position.
+    }
+    if(category=="dialogvoice" && lower.rfind("msv_",0)==0) {
+        if(auto prior=stationVoice.lock())prior->stop();
+        stationVoice.reset();
     }
     recordSoundCue(category, lower);
     auto clip = _services.resource.audioClips.get(lower);
@@ -5197,6 +5593,44 @@ void Game::updateSceneGraph(float dt) {
             }
         }
     }
+    if(_coop && _module && _screen==Screen::InGame && isTSL()){
+        if(!winterStyle.loaded){
+            winterStyle.loaded=true;
+            std::ifstream pref(badges::file().parent_path()/"forcebond-winter-cap.txt");
+            if(badges::read().count("midnight"))pref>>winterStyle.wear;
+        }
+        auto self=_coop->isClient()?_coop->localObjectForHost(_coop->_ownId):_party.getLeader();
+        auto body=self?self->sceneNode():nullptr;
+        if(body!=winterStyle.headBody.lock() || !winterStyle.wear) {
+            if(auto cap=winterStyle.cap.lock())cap->setEnabled(false);
+        }
+        if(winterStyle.wear && body && body->type()==scene::SceneNodeType::Model) {
+            auto head=static_cast<scene::ModelSceneNode*>(body.get())->getAttachment("headhook");
+            if(head && head->type()==scene::SceneNodeType::Model) {
+                auto cap=winterStyle.cap.lock();
+                if(!cap || cap->parent()!=head) {
+                    if(auto mesh=_services.resource.models.get("ms_warmcap")){
+                        cap=sceneGraph.newModel(*mesh,scene::ModelUsage::Equipment);
+                        float z=std::clamp(head->aabb().max().z-.057f,.105f,.26f);
+                        cap->setLocalTransform(glm::translate(glm::mat4(1),glm::vec3(0,0,z)));
+                        head->addChild(*cap);
+                        winterStyle.headBody=body;
+                        winterStyle.cap=cap;
+                        info("Midnight cap fitted "+std::to_string(z));
+                    }
+                }
+                if(cap)cap->setEnabled(true);
+            }
+        }
+    }
+    if (_module && _module->name()==kMidnightModule && _module->area()) {
+        if (holiday.world.lock()==_module && !holiday.cups.empty() && std::chrono::steady_clock::now()>=holiday.toast){
+            for(auto &[key,weak]:holiday.cups) if(auto cup=weak.lock()) cup->setEnabled(false);
+        }
+        auto glimpse=_module->area()->getObjectByTag("ms_glimpse");
+        if(glimpse && glimpse->sceneNode())
+            glimpse->sceneNode()->setEnabled(holiday.world.lock()==_module && std::chrono::steady_clock::now()<holiday.vision);
+    }
     sceneGraph.setActiveCamera(camera->cameraSceneNode().get());
     sceneGraph.setUpdateRoots(!_paused);
     sceneGraph.setRenderAABB(isShowAABBEnabled());
@@ -5297,6 +5731,12 @@ StringTokenSubject Game::stringTokenSubject() const {
     }
     subject.present = true;
     subject.fullName = player->name();
+    // Tienn's rescue selection refers to the captive Exile while the
+    // player temporarily controls a companion on Nar Shaddaa.
+    if (isTSL() && _module && _module->name() == "301nar" &&
+        _party.controlledNpc() != kNpcPlayer && _party.actualPlayer()) {
+        subject.fullName = _party.actualPlayer()->name();
+    }
     subject.firstName = player->firstNameText();
     subject.lastName = player->lastNameText();
     subject.gender = static_cast<int>(player->gender());
@@ -5384,6 +5824,49 @@ std::string Game::substituteCustomTokens(std::string str, const std::map<int, st
 }
 
 void Game::setGlobalBoolean(const std::string &name, bool value) {
+    if (name.rfind("FB_SHOW_",0)==0) {
+        if (!value || !_module || _module->name()!=kMidnightModule || !_coop) return;
+        if (_coop->isHost()) {
+            for(auto &[key,c]:_coop->_clients)
+                if(c.welcomed && !c.replaced && c.loadedGeneration==_coop->_generation)
+                    _coop->hostNotice(c,net::NoticeKind::Info,name);
+        }
+        if (holiday.world.lock()!=_module) holiday={_module};
+        if(name=="FB_SHOW_END") holiday.credits=std::chrono::steady_clock::now();
+        if(name=="FB_SHOW_A") playMusic("msm_lantern");
+        if(name=="FB_SHOW_B") playMusic("msm_window");
+        if(name=="FB_SHOW_C") playMusic("msm_snow");
+        if(name=="FB_SHOW_OFF") playMusic("");
+        if(name=="FB_SHOW_WIND") playSoundCue("midnight-sfx","ms_wind",std::nullopt,audio::AudioType::Sound,false,.55f);
+        if(name=="FB_SHOW_TOAST" && _module->area()) {
+            auto table=_module->area()->getObjectByTag("ms_toast");
+            auto model=_services.resource.models.get("plc_beer2");
+            if(table && model) {
+                auto &graph=_services.scene.graphs.get(kSceneMain);
+                holiday.toast=std::chrono::steady_clock::now()+std::chrono::milliseconds(1950);
+                for(auto &actor:_module->area()->objects()) {
+                    if(actor->type()!=ObjectType::Creature || !actor->visible() || !actor->sceneNode() ||
+                        actor->sceneNode()->type()!=scene::SceneNodeType::Model ||
+                        glm::distance(actor->position(),table->position())>12.f)continue;
+                    auto *body=static_cast<scene::ModelSceneNode*>(actor->sceneNode().get());
+                    auto hand=body->getNodeByName("rhand");
+                    if(!hand || body->getAttachment("rhand"))continue;
+                    auto mug=holiday.cups[hand].lock();
+                    if(!mug || mug->parent()!=hand){
+                        mug=graph.newModel(*model,scene::ModelUsage::Equipment);
+                        mug->setLocalTransform(glm::translate(glm::mat4(1),glm::vec3(0,0,-.065f)));
+                        hand->addChild(*mug);
+                        holiday.cups[hand]=mug;
+                    }
+                    mug->setEnabled(true);
+                }
+                info("Midnight toast cups "+std::to_string(holiday.cups.size()));
+            }
+        }
+        if(name=="FB_SHOW_TOAST") playSoundCue("midnight-sfx","ms_chime",std::nullopt,audio::AudioType::Sound,false,.62f);
+        info("Festival cue "+name);
+        return;
+    }
     // Mission scripts publish a one-shot team milestone, never a campaign global.
     if (name.rfind(badges::prefix, 0) == 0) {
         if (!value || !_module || _module->name() != kMidnightModule || !_coop || !_coop->isHost()) return;
@@ -6959,6 +7442,106 @@ bool Game::handleMidnightLobby(const input::Event &e) {
     return true;
 }
 
+namespace {
+struct StationCaption {
+    std::weak_ptr<Module> world;
+    uint32_t source = 0;
+    std::string line;
+    std::chrono::steady_clock::time_point until;
+};
+thread_local StationCaption stationCaption;
+thread_local uint32_t recordingActor = 0;
+}
+
+bool Game::midnightCue(uint32_t source, uint32_t user, int ref) {
+    if (!_module || _module->name()!=kMidnightModule || !_coop) return false;
+    if (_coop->isHost()) {
+        if (!user) user=recordingActor;
+        bool remote=false;
+        for (auto &[key,c]:_coop->_clients) {
+            if (!c.welcomed || c.replaced || c.loadedGeneration!=_coop->_generation) continue;
+            if (user && _coop->hostControlledId(c)!=user) continue;
+            _coop->hostNotice(c,net::NoticeKind::Info,"MSCUE "+std::to_string(source)+" "+std::to_string(ref));
+            remote=true;
+        }
+        if (user && remote) return true;
+    }
+    auto prop=_coop->isClient()?_coop->localObjectForHost(source):getObjectById(source);
+    if(prop && prop->tag()=="ms_wear" && badges::read().count("midnight")) {
+        winterStyle.wear=!winterStyle.wear;
+        winterStyle.loaded=true;
+        std::ofstream pref(badges::file().parent_path()/"forcebond-winter-cap.txt");
+        pref << int(winterStyle.wear);
+        info(winterStyle.wear?"Midnight cap enabled":"Midnight cap hidden");
+    }
+    if(prop && prop->tag()=="ms_cargo") {
+        if(holiday.world.lock()!=_module) holiday={_module};
+        holiday.vision=std::chrono::steady_clock::now()+std::chrono::milliseconds(2400);
+    }
+    auto msg=substituteCustomTokens(_services.resource.strings.getText(ref));
+    if (msg.empty()) return true;
+    // The host transmits private TLK references. Resolve the matching audio locally.
+    auto passengerVoice=[&](const char *pilot,const char *tech,const char *courier){
+        if(prop && prop->tag()=="ms_passenger")return tech;
+        if(prop && prop->tag()=="ms_passenger2")return courier;
+        return pilot;
+    };
+    const char *stem=nullptr;
+    switch(ref) {
+    case 0x10000022: stem="msv_pilot"; break;
+    case 0x10000024: stem="msv_tech"; break;
+    case 0x10000026: stem="msv_courier"; break;
+    case 0x10000064: stem="msv_b8"; break; // gn_cold
+    case 0x10000065: stem="msv_b9"; break; // gn_begin
+    case 0x10000067: stem="msv_b11"; break; // gn_mouse
+    case 0x1000006b: stem="msv_b15"; break; // gn_free
+    case 0x1000006d: stem="msv_b17"; break; // gn_nut
+    case 0x1000006e: stem="msv_b18"; break; // gn_hint
+    case 0x10000073: stem="msv_b23"; break; // gn_wrong
+    case 0x10000074: stem="msv_b24"; break; // gn_song
+    case 0x10000076: stem="msv_b26"; break; // gn_guard
+    case 0x10000077: stem="msv_b27"; break; // gn_chef
+    case 0x1000007c: stem="msv_b32"; break; // gn_thanks
+    case 0x1000007e: stem="msv_b34"; break; // gn_hint_pip
+    case 0x10000083: stem="msv_b39"; break; // gn_gloves
+    case 0x10000084: stem="msv_b40"; break; // gn_compass
+    case 0x10000085: stem="msv_b41"; break; // gn_holiday
+    case 0x10000086: stem="msv_b42"; break; // gn_wrongpilot
+    case 0x10000087: stem="msv_b43"; break; // gn_wrongpost
+    case 0x10000088: stem="msv_b44"; break; // gn_lostpost
+    case 0x100000a6: stem="msv_b74"; break; // gn_found
+    case 0x100000ae: stem="msv_b82"; break; // gn_theft
+    case 0x100000b0: stem="msv_b84"; break; // gn_return
+    case 0x100000b2: stem="msv_b86"; break; // gn_drink
+    case 0x100000b3: stem="msv_b87"; break; // gn_drinktwo
+    case 0x100000cf: stem="msv_b115"; break; // gn_service
+    case 0x100000df: stem="msv_b131"; break; // gn_cheers
+    case 0x100000e3: stem="msv_b135"; break; // gn_banter
+    case 0x100000e4: stem="msv_b136"; break; // gn_banter_b
+    case 0x100000e5: stem="msv_b137"; break; // gn_faint
+    case 0x100000b8: stem="msv_startb"; break; // gn_start
+    case 0x100000ac: stem="msv_winb"; break; // gn_win
+    case 0x10000069: stem="msv_repeatb"; break; // gn_repeat
+    case 0x1000006f: stem="msv_petb"; break; // gn_pet
+    case 0x10000089: stem=passengerVoice("msv_takenp", "msv_takent", "msv_takenc"); break; // gn_taken
+    case 0x1000001c: stem=passengerVoice("msv_waitp", "msv_waitt", "msv_waitc"); break; // chapter_waiting
+    case 0x10000020: stem=passengerVoice("msv_donep", "msv_donet", "msv_donec"); break; // chapter_recorded
+    }
+    if ((ref==0x100000e3 || ref==0x100000e4) && !stationVoice.expired()) {
+        auto prior=stationVoice.lock();
+        if(prior && prior->isPlaying())return true;
+    }
+    if (stem) {
+        const auto *language=std::getenv("FORCEBOND_GAME_LANGUAGE");
+        std::string voice=stem;
+        voice += language && std::string_view(language)=="ru"?"_ru":"_en";
+        stationVoice=playSoundCue("dialogvoice",voice,std::nullopt,audio::AudioType::Voice,false,.72f);
+    }
+    info("Midnight caption "+std::to_string(source)+" "+msg);
+    stationCaption={_module,source,msg,std::chrono::steady_clock::now()+std::chrono::seconds(6)};
+    return true;
+}
+
 void Game::renderMidnightLobby() {
     const bool waiting = midnightLobbyVisible();
     if (waiting) setCursorType(CursorType::Default);
@@ -6993,7 +7576,31 @@ void Game::renderMidnightLobby() {
 
     if (!waiting) {
         const auto &t = _coop->_midnightTask;
-        if (t[0]=='4') return;
+        const auto now=std::chrono::steady_clock::now();
+        if (holiday.world.lock()==_module && holiday.credits.time_since_epoch().count()) {
+            float age=std::chrono::duration<float>(now-holiday.credits).count();
+            if(age<6.f) {
+                float a=std::clamp(std::min(age*2,(6.f-age)*1.5f),0.f,1.f);
+                g.context.withDepthTestMode(DepthTestMode::None,[&]{
+                    g.context.withBlendMode(BlendMode::Normal,[&]{
+                        rect(0,h*.32f,w,h*.36f,{.004f,.02f,.033f},.84f*a);
+                        rect(w*.5f-130*a,h*.49f,260*a,1,gold,a);
+                        auto center=[&](float y,float size,std::string line,glm::vec3 color){
+                            float scale=size/font->height();
+                            font->render(line,{(w-font->measure(line)*scale)*.5f*s,h*y*s,0},glm::vec4(color,a),TextGravity::RightCenter,scale*s);
+                        };
+                        center(.422f,34,ru?u8"С Новым 2027 годом!":"Happy New Year 2027",gold);
+                        center(.545f,18,ru?u8"Спасибо, что вы с нами в Force Bond.":"Thank you for being part of Force Bond.",{.97f,.98f,1.f});
+                        center(.61f,14,"Syndicate Corp.",teal);
+                    });
+                });
+                return;
+            }
+        }
+        if (t.size()<14) return;
+        if (t[0]=='4' && (_module!=stationCaption.world.lock() || std::chrono::steady_clock::now()>=stationCaption.until)) return;
+        std::shared_ptr<Object> viewer=_coop->isClient()?_coop->localObjectForHost(_coop->_ownId):_party.getLeader();
+        auto here=viewer?viewer->position():glm::vec3(0);
         auto tr = [&](const char *en, const char *russian) { return std::string(ru?russian:en); };
         std::string title, first, next;
         if (t[11]!='0') {
@@ -7016,7 +7623,7 @@ void Game::renderMidnightLobby() {
                 first=tr("Both beacons are lit",u8"\u041e\u0431\u0430 \u043c\u0430\u044f\u043a\u0430 \u0433\u043e\u0440\u044f\u0442");
                 next=tr("Call the pilot at the east console",u8"\u0412\u044b\u0437\u043e\u0432\u0438\u0442\u0435 \u043f\u0438\u043b\u043e\u0442\u0430 \u0441 \u0432\u043e\u0441\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u043f\u0443\u043b\u044c\u0442\u0430");
             } else {
-                first=tr("Follow the green lights to the hall",u8"\u041f\u043e \u0437\u0435\u043b\u0451\u043d\u044b\u043c \u043e\u0433\u043d\u044f\u043c \u0438\u0434\u0438\u0442\u0435 \u0432 \u0437\u0430\u043b");
+                first=here.y>=62 ? tr("Hall | Green beacon markers",u8"Зал | Маяки отмечены зелёным") : tr("West corridor > north to the hall",u8"На запад, потом на север в зал");
                 next=t[3]=='1'?tr("Light the east beacon",u8"\u0412\u043a\u043b\u044e\u0447\u0438\u0442\u0435 \u0432\u043e\u0441\u0442\u043e\u0447\u043d\u044b\u0439 \u043c\u0430\u044f\u043a"):t[4]=='1'?tr("Light the west beacon",u8"\u0412\u043a\u043b\u044e\u0447\u0438\u0442\u0435 \u0437\u0430\u043f\u0430\u0434\u043d\u044b\u0439 \u043c\u0430\u044f\u043a"):tr("Light both landing beacons",u8"\u0412\u043a\u043b\u044e\u0447\u0438\u0442\u0435 \u0434\u0432\u0430 \u043f\u043e\u0441\u0430\u0434\u043e\u0447\u043d\u044b\u0445 \u043c\u0430\u044f\u043a\u0430");
             }
         } else if (t[0]=='2') {
@@ -7034,14 +7641,163 @@ void Game::renderMidnightLobby() {
             first=tr("Broadcast complete",u8"\u042d\u0444\u0438\u0440 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043d");
             next=tr("Stay or leave via the lobby",u8"\u041e\u0441\u0442\u0430\u0432\u0430\u0439\u0442\u0435\u0441\u044c \u0438\u043b\u0438 \u0432\u044b\u0439\u0434\u0438\u0442\u0435 \u0447\u0435\u0440\u0435\u0437 \u043b\u043e\u0431\u0431\u0438");
         }
+        std::vector<glm::vec3> targets;
+        auto mark=[&](const char *tag){
+            if(auto obj=_module->area()->getObjectByTag(tag)) targets.push_back(obj->position());
+        };
+        if(t[11]=='0' && t.size()>=18 && viewer){
+            if(here.x>300) {
+                // Only the player on the landing pad follows the outdoor objective.
+                const int rescue = t.size()==24 ? ((t[23]-'0') & 3) : 3;
+                title=tr("Whiteout",u8"Метель");
+                next=tr("Exit at the east light",u8"Выход у восточного огня");
+                if(rescue==0) {
+                    mark("ms_watch");
+                    first=tr("Check the west guide light",u8"Проверьте западный огонь");
+                } else if(rescue==1) {
+                    mark("ms_ice");
+                    first=tr("Clear ice off the relay",u8"Сколите лёд с антенны");
+                } else if(rescue==2) {
+                    mark("ms_frost");
+                    first=tr("Talk to R7",u8"Поговорите с Р7");
+                } else {
+                    mark("ms_back");
+                    first=tr("Return to the shelter",u8"Вернитесь в убежище");
+                    next=tr("Optional: snowballs with R7",u8"По желанию — снежки с Р7");
+                }
+            } else if(t[0]=='0'){
+                if(t[1]=='0'){
+                    mark(t[14]=='2'?"ms_relay":"ms_tune");
+                    first=t[14]=='2'?tr("Connect the radio",u8"Подключите рацию"):
+                          t[14]=='1'?tr("Turn the dial once more",u8"Поверните регулятор ещё раз"):
+                          tr("Tune the radio dial",u8"Настройте частоту на регуляторе");
+                }
+                if(t[2]=='0'){
+                    mark(t[15]=='1'?"ms_heat":"ms_fuse");
+                    next=t[15]=='1'?tr("Fit the fuse in the heater",u8"Вставьте предохранитель в обогреватель"):
+                                      tr("Take a fuse from the case",u8"Возьмите предохранитель из ящика");
+                }
+            } else if(t[0]=='1'){
+                if(t[3]=='0')mark("ms_beacon_a");
+                if(t[4]=='0')mark("ms_beacon_b");
+                if(t[3]=='1' && t[4]=='1')mark("ms_dispatch");
+                else first=here.y>=62?tr("Landing hall",u8"Посадочный зал"):tr("West passage to the hall",u8"В зал через западный проход");
+            } else if(t[0]=='2'){
+                if(t[5]=='0')mark("ms_pilot");
+                else if(t[6]=='0')mark("ms_passenger");
+                else if(t[7]=='0')mark("ms_passenger2");
+                if(t[9]=='0')mark(t[8]=='1'?"ms_socket":"ms_coupling");
+                else if(t.substr(5,3)=="111")mark("ms_greeting");
+            } else if(t[0]=='3' && t[10]=='1')mark("ms_final");
+        }
+
         float x=w-270.f, y=77.f;
         g.context.withDepthTestMode(DepthTestMode::None,[&] {
             g.context.withBlendMode(BlendMode::Normal,[&] {
+                if(badges::pending.empty()) {
                 rect(x,y,256,61,{.014f,.05f,.06f},.84f);
                 rect(x,y,2,61,teal);
                 text(x+11,y+12,14,236,title,gold);
                 text(x+11,y+31,13,236,first,teal);
                 text(x+11,y+48,13,236,next,{.87f,.95f,.95f});
+                }
+                auto cam=getActiveCamera();
+                auto leader=_party.getLeader();
+                if (!cam || !cam->cameraSceneNode() || !leader) return;
+                auto camera=cam->cameraSceneNode()->camera();
+                auto screen=[&](glm::vec3 at,glm::vec2 &xy) {
+                    auto clip=camera->projection()*camera->view()*glm::vec4(at,1);
+                    if (clip.w<=0) return false;
+                    xy={(1+clip.x/clip.w)*w*.5f,(1-clip.y/clip.w)*h*.5f};
+                    return xy.x>6 && xy.x<w-6 && xy.y>40 && xy.y<h-20;
+                };
+                if (holiday.world.lock()==_module && now<holiday.vision) {
+                    float left=std::chrono::duration<float>(holiday.vision-now).count();
+                    rect(0,0,w,h,{0,.005f,.014f},left>2.2f?.73f:left>2.1f?.05f:.40f*std::min(left*3,1.f));
+                }
+                auto &note=stationCaption;
+
+                if (_module==note.world.lock() && std::chrono::steady_clock::now()<note.until) {
+                    auto obj=_coop->isClient()?_coop->localObjectForHost(note.source):getObjectById(note.source);
+                    if (obj && obj->tag().rfind("ms_",0)==0 && glm::distance(obj->position(),here)>7.f) {
+                        note.until={};
+                    } else {
+                    glm::vec2 pos;
+                    if (!obj || !screen(obj->position()+glm::vec3(0,0,1.64f),pos)) {
+                        if (!screen(here+glm::vec3(0,0,2.1f),pos)) pos={w*.5f,h*.43f};
+                    }
+                    std::vector<std::string> lines;
+                    std::istringstream words(note.line);
+                    std::string word,line;
+                    float width=0;
+                    auto measure=[&](const std::string &v){return font->measure(v)*15.f/font->height();};
+                    while(words>>word) {
+                        auto joined=line.empty()?word:line+" "+word;
+                        if (!line.empty() && measure(joined)>320) {lines.push_back(line);line=word;}
+                        else line=joined;
+                    }
+                    if(!line.empty()) lines.push_back(line);
+                    for(auto &v:lines)width=std::max(width,measure(v));
+                    width=std::min(width,320.f);
+                    float height=19.f*lines.size()+12;
+                    float left=std::clamp(pos.x-width*.5f,18.f,std::max(18.f,w-width-18.f));
+                    float top=std::clamp(pos.y-height,145.f,std::max(145.f,h-height-100.f));
+                    rect(left-9,top,width+18,height,{.01f,.045f,.055f},.94f);
+                    rect(left-9,top,2,height,teal);
+                    for(auto &v:lines){text(left,top+15,15,width,v,{.91f,.99f,1.f});top+=19;}
+                    }
+                }
+                if(!targets.empty() && badges::pending.empty()){
+                    auto nearest=targets.front();
+                    for(auto p:targets){
+                        if(glm::distance(p,here)<glm::distance(nearest,here))nearest=p;
+                        glm::vec2 pt;
+                        if(glm::distance(here,p)>15 || !screen(p+glm::vec3(0,0,t[0]=='2'?2.15f:1.45f),pt)
+                           || (pt.y<150 && (pt.x<145 || pt.x>x-45)) || pt.y>h-65
+                           || (note.world.lock()==_module && now<note.until && glm::distance(here,p)<3.f)) continue;
+                        rect(pt.x-7,pt.y-13,14,26,{.01f,.04f,.05f},.91f);
+                        rect(pt.x-2,pt.y-10,4,12,gold);
+                        rect(pt.x-2,pt.y+5,4,4,gold);
+                    }
+                    glm::vec2 pos(here),dest(nearest);
+                    // Follow the bends in the two corridors in either direction.
+                    auto guide=[&](std::vector<glm::vec2> path,bool reverse){
+                        if(reverse)std::reverse(path.begin(),path.end());
+                        size_t i=0;
+                        for(size_t j=1;j<path.size();++j)
+                            if(glm::distance(pos,path[j])<glm::distance(pos,path[i]))i=j;
+                        if(i+1<path.size())dest=path[i+1];
+                        else if(glm::distance(pos,path[i])>2.f)dest=path[i];
+                    };
+                    if(here.x<300 && here.y<62 && here.x<8 && dest.y>62)
+                        guide({{1,35},{-6.5f,33},{-11.6f,37.6f},{-14.4f,40.7f},{-18,44},{-18,49.5f},{-15.9f,52.7f},{-11.6f,56.3f},{-6.1f,61.6f},{-4,65}},false);
+                    else if(here.x<300 && ((here.x>8 && here.y<63) || dest.x>16))
+                        guide({{5.5f,65.5f},{8.5f,62.2f},{10.4f,60.8f},{13.7f,57.4f},{16.25f,54.45f},{18.5f,53.55f},{20,54}},dest.x<16);
+                    // Horizontal camera basis avoids changing the bearing with camera pitch.
+                    auto view=camera->view();
+                    glm::vec2 right(view[0][0],view[1][0]);
+                    glm::vec2 delta=dest-pos;
+                    if(glm::length(right)>.01f && glm::length(delta)>1.1f){
+                        auto dir=glm::normalize(glm::vec2(glm::dot(right,delta),right.y*delta.x-right.x*delta.y));
+                        glm::vec2 side(-dir.y,dir.x),center(std::round(x-24),std::round(y+30));
+                        // Rasterize one contiguous span per colour, including the compass rim.
+                        for(int row=-20;row<=20;++row){
+                            int start=-20,prev=0;
+                            for(int col=-20;col<=21;++col){
+                                glm::vec2 p(col,row);
+                                float d=glm::dot(p,p),along=glm::dot(p,dir),across=std::abs(glm::dot(p,side));
+                                int ink=d>400?0:d>343?1:2;
+                                if(along<=14 && along>=-6-across*.52f && across<=(14-along)*.41f)
+                                    ink=across<.4f || glm::dot(p,side)<0?3:4;
+                                if(ink==prev)continue;
+                                if(prev)rect(center.x+start,center.y+row,col-start,1,
+                                    prev==1?teal:prev==2?glm::vec3(.008f,.05f,.06f):prev==3?glm::vec3(1,.93f,.62f):gold,1.f);
+                                prev=ink;start=col;
+                            }
+                        }
+                    }
+                }
+
             });
         });
         return;
@@ -7140,10 +7896,18 @@ void Game::queueMidnightReport(Creature &actor, const std::shared_ptr<Object> &t
     actor.clearAllActions();
     auto action = newAction<OpenContainerAction>(target);
     action->setUserAction(true);
-    action->setOnReached([this](const std::shared_ptr<Object> &speaker) {
+    action->setOnReached([this,user=actor.id()](const std::shared_ptr<Object> &speaker) {
         const auto crew = std::dynamic_pointer_cast<Creature>(speaker);
         if (crew && !crew->isDead() && isMidnightReport(*crew)) {
-            scriptRunner().run(crew->getOnDialogue(), crew->id());
+            struct Reset { ~Reset(){ recordingActor=0; } } reset;
+            recordingActor=user;
+            // OnDialogue doubles as an interaction script here. Without LastUsedBy
+            // R7 credits the guest's hit but animates the host, even in another room.
+            std::vector<script::Argument> args;
+            args.emplace_back(script::ArgKind::Caller, Variable::ofObject(crew->id()));
+            args.emplace_back(script::ArgKind::LastUsedBy, Variable::ofObject(user));
+            args.emplace_back(script::ArgKind::LastSpeaker, Variable::ofObject(user));
+            scriptRunner().run(crew->getOnDialogue(), args);
         }
     });
     actor.addAction(std::move(action));
@@ -7248,6 +8012,7 @@ void Game::loadInGameMenus() {
 }
 
 void Game::changeScreen(Screen screen) {
+    if (auto b=itemBrowser()) { b->typing=false; b->pressed=-1; }
     auto gui = getScreenGUI();
     if (gui) {
         gui->clearSelection();
@@ -7984,6 +8749,11 @@ void Game::consoleOpenCharacterGeneration(const ConsoleArgs &args) {
     std::string_view screen(args[1].value());
     bool selectFirst = args.size() > 2 && boost::iequals(std::string(args[2].value()), "select");
     if (boost::iequals(screen, "class")) {
+        // Headless clients have no automatic character screen on first join.
+        if (_options.graphics.headless && _coop && _coop->clientNeedsGuest()) {
+            _coop->clientOpenGuestCreation();
+            return;
+        }
         startCharacterGeneration();
         if (_charGen) {
             _charGen->openClassSelection();
@@ -9177,6 +9947,7 @@ std::vector<std::string> modulesDeletedOnEnter(const resource::TwoDA &modulesave
 
 std::string loadScreenImage(const resource::TwoDA *loadscreens, const std::string &moduleName) {
     std::string name = boost::to_lower_copy(moduleName);
+    if (name == kMidnightModule) return "load_262tel";
     if (loadscreens) {
         int row = loadscreens->indexByLabel(name);
         if (row != -1) {

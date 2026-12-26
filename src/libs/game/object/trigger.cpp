@@ -266,6 +266,13 @@ void Trigger::addTenant(const std::shared_ptr<Object> &object) {
         return;
     }
 
+    // The sergeant stages the combatants before the duel script arms the ring.
+    // Keep occupancy, but don't treat his scripted placement as trespassing.
+    if (_onEnter == "tr_circle_warn" && _game.module() && _game.module()->name() == "403dxn" &&
+        _game.isConversationActive() && _game.lastConversation() == "sarge") {
+        return;
+    }
+
     // The Ebon Hawk ramp stages the leader with a jump before its dialogue.
     // Held movement would clear the queued conversation on the next tick.
     if (_tag == "to_107perm" && _onEnter == "k_force003ebodlg" &&
@@ -429,7 +436,7 @@ bool Trigger::isTrapDetectedBy(const Object &creature) const {
 }
 
 void Trigger::setTrapDetectedBy(uint32_t creatureId, bool byParty) {
-    _trapDetectedBy.insert(creatureId);
+    if (creatureId) _trapDetectedBy.insert(creatureId); // 0: replicated party discovery
     if (byParty && !_trapDetectedByParty) {
         _trapDetectedByParty = true;
         if (isTrap()) {

@@ -1,7 +1,8 @@
 # Co-op
 
-How co-op works, for developers. For players, the README's "Host and join by IP" section covers
-hosting and joining.
+This guide covers the campaign network model. For Steam invites, see
+[Play the campaign together](../README.md#play-the-campaign-together).
+Story+ uses the internal mode name `free`, called Free Mode below.
 
 ## The model: host-authoritative
 

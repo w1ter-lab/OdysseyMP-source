@@ -163,6 +163,8 @@ public:
 
     std::shared_ptr<Item> addItem(const std::string &resRef, int stackSize = 1, bool dropable = true);
     void addItem(const std::shared_ptr<Item> &item);
+    // A network stack already has its own identity and quantity on the host.
+    void addReplicatedStack(const std::shared_ptr<Item> &item);
     bool removeItem(const std::shared_ptr<Item> &item, bool &last);
     bool removeItemStack(const std::shared_ptr<Item> &item);
     void moveDropableItemsTo(Object &other);
@@ -402,6 +404,7 @@ protected:
     friend class CoopReplication;
     friend class ModuleSnapshotBuilder;
     friend class TestGameModule;
+    void insertItem(const std::shared_ptr<Item> &item, bool mergeStacks);
 
     // Add one privately constructed Item to a candidate owned graph using the
     // same stacking rules as runtime inventory insertion. Authoritative saved

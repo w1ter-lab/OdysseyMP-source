@@ -6,6 +6,15 @@
 #include <fstream>
 #include <set>
 
+#ifdef _WIN32
+#include <thread>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#endif
+
 #include "reone/graphics/format/tgawriter.h"
 #include "reone/game/cooploot.h"
 #include "reone/game/saveslotpublisher.h"
@@ -357,6 +366,34 @@ TEST(SaveSlotPublisher, publishes_k2_party_repository_topology_without_screensho
     EXPECT_TRUE(result.committedWorkingState->contains({"availnpc0", ResType::Utc}));
     EXPECT_TRUE(result.committedWorkingState->contains({"availpup0", ResType::Utc}));
 }
+
+#ifdef _WIN32
+TEST(SaveSlotPublisher, overwrite_survives_a_brief_windows_directory_lock) {
+    PreparedSave prepared(GameID::TSL);
+    auto target = descriptor(prepared.rootDirectory.path / "locked-slot");
+    ASSERT_TRUE(SaveSlotPublisher().publish(prepared.input(target)));
+    auto input = prepared.input(target);
+    std::thread release;
+    input.failureInjector = [&](SaveSlotPublishCheckpoint point) {
+        if (point == SaveSlotPublishCheckpoint::AfterCandidateValidation) {
+            HANDLE directory = CreateFileW(target.directory.c_str(), GENERIC_READ,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+            EXPECT_NE(directory, INVALID_HANDLE_VALUE);
+            if (directory != INVALID_HANDLE_VALUE) {
+                release = std::thread([directory] { Sleep(35); CloseHandle(directory); });
+            }
+        }
+        return false;
+    };
+    auto result = SaveSlotPublisher().publish(std::move(input));
+    ASSERT_TRUE(release.joinable());
+    release.join();
+    ASSERT_TRUE(result) << result.message;
+    EXPECT_TRUE(result.committedWorkingState->contains({"pc", ResType::Utc}));
+    EXPECT_FALSE(hasTransactionArtifact(prepared.rootDirectory.path));
+}
+#endif
 
 TEST(SaveSlotPublisher, same_slot_overwrite_keeps_old_detached_state_alive) {
     PreparedSave prepared;

@@ -433,7 +433,29 @@ int OptionsPanel::currentVolume(const std::string &key) const {
     return audio.movieVolume;
 }
 
+UserSettings &OptionsPanel::settingsForPanel() {
+    return _draft ? *_draft : _game.userSettings();
+}
+
+void OptionsPanel::acceptGraphics() {
+    if (!_draft) return;
+    auto &live = _game.userSettings();
+    auto copy = [&](const std::string &key) {
+        if (_draft->has(key)) live.set(key, *_draft->get(key));
+        else live.erase(key);
+    };
+    for (const auto &toggle : _toggles) copy(settingKey(*toggle));
+    copy(graphicsFeatureSetting(kVolumetricDetailTag));
+    copy(kGraphicsAntiAliasingSetting);
+    copy(kGraphicsAnisotropySetting);
+    copy(kTexturePackSetting);
+}
+
 void OptionsPanel::onGUILoaded() {
+    _toggles.clear();
+    _sliders.clear();
+    _stepperLabels.clear();
+    _scrollItems.clear();
     if (!isPopup(_base)) {
         loadBackground(BackgroundType::Menu);
     }
@@ -474,7 +496,9 @@ void OptionsPanel::onGUILoaded() {
 
     for (const char *tag : kBackTags) {
         if (auto button = findControl<Button>(tag)) {
-            button->setOnClick([this]() {
+            const bool cancel = std::string_view(tag) == "BTN_CANCEL" || std::string_view(tag) == "BTN_Cancel";
+            button->setOnClick([this, cancel]() {
+                if (!cancel) acceptGraphics();
                 _stack.back();
             });
         }
@@ -505,7 +529,7 @@ void OptionsPanel::onGUILoaded() {
                 bool enhanced = !graphics::matchesGraphicsPreset(_game.options().graphics, graphics::GraphicsPreset::Enhanced);
                 graphics::GraphicsOptions preset;
                 graphics::applyGraphicsPreset(preset, enhanced ? graphics::GraphicsPreset::Enhanced : graphics::GraphicsPreset::Retail);
-                auto &settings = _game.userSettings();
+                auto &settings = settingsForPanel();
                 settings.setBool(kGraphicsBloomSetting, preset.bloom);
                 settings.setBool(kGraphicsAOSetting, preset.gtao);
                 settings.setBool(kGraphicsSoftShadowsSetting, preset.softShadows);
@@ -515,7 +539,7 @@ void OptionsPanel::onGUILoaded() {
                     settings.setBool(graphicsFeatureSetting(feature.settingTag), preset.*feature.field);
                 }
                 // High-res shadows and anisotropy are not part of a preset.
-                _game.applyUserSettings(false);
+                if (!_draft) _game.applyUserSettings(false);
                 refresh();
             });
         }
@@ -525,6 +549,7 @@ void OptionsPanel::onGUILoaded() {
         std::vector<AddedToggle> tier2;
         const auto *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
         const bool russian = isTSL() && language && std::string_view(language) == "ru";
+        tier2.push_back({"CB_FBENV", russian ? u8"Текстуры 2К (после перезапуска)" : "2K textures (restart required)"});
         for (const auto &feature : graphics::graphicsFeatureToggles()) {
             if (std::string_view(feature.settingTag) == kVolumetricDetailTag) {
                 continue; // Volumetric Light cycles through all three modes.
@@ -534,33 +559,52 @@ void OptionsPanel::onGUILoaded() {
             tier2.push_back({feature.settingTag, label});
         }
         installScroll(addSideColumnToggles(*_gui, tier2));
-        auto stepper = [this](const char *key, int count, int current, int delta) {
-            int value = std::clamp(_game.userSettings().getInt(key, current) + delta, 0, count - 1);
-            _game.userSettings().setInt(key, value);
-            _game.applyUserSettings(false);
-            refresh();
-        };
-        auto aaNow = [this]() { return static_cast<int>(graphics::antiAliasing(_game.options().graphics)); };
-        auto anisoNow = [this]() { return _game.options().graphics.anisotropicFiltering; };
-        if (auto left = findControl<Button>("BTN_ANTIALIASLEFT")) {
-            left->setOnClick([stepper, aaNow]() { stepper(kGraphicsAntiAliasingSetting, 4, aaNow(), -1); });
-        }
-        if (auto right = findControl<Button>("BTN_ANTIALIASRIGHT")) {
-            right->setOnClick([stepper, aaNow]() { stepper(kGraphicsAntiAliasingSetting, 4, aaNow(), 1); });
-        }
-        if (auto left = findControl<Button>("BTN_ANISOTROPYLEFT")) {
-            left->setOnClick([stepper, anisoNow]() { stepper(kGraphicsAnisotropySetting, 5, anisoNow(), -1); });
-        }
-        if (auto right = findControl<Button>("BTN_ANISOTROPYRIGHT")) {
-            right->setOnClick([stepper, anisoNow]() { stepper(kGraphicsAnisotropySetting, 5, anisoNow(), 1); });
-        }
-        for (const char *tag : {"BTN_ANTIALIAS", "BTN_ANISOTROPY"}) {
+        // All three selectors cycle on the caption as well as either arrow.
+        auto selector = [this](const std::string &tag, const char *key, int count, int fallback, int dir) {
+            auto step = [this, key, count, fallback](int delta) {
+                auto &settings = settingsForPanel();
+                int base = fallback;
+                if (_draft) {
+                    const auto gfx = _game.graphicsForSettings(settings);
+                    if (std::string_view(key) == kGraphicsAntiAliasingSetting) base = static_cast<int>(graphics::antiAliasing(gfx));
+                    if (std::string_view(key) == kGraphicsAnisotropySetting) base = gfx.anisotropicFiltering;
+                }
+                int value = std::clamp(settings.getInt(key, base), 0, count - 1);
+                settings.setInt(key, (value + delta + count) % count);
+                if (!_draft) _game.applyUserSettings(false);
+                refresh();
+            };
+            if (auto left = findControl<Button>(tag + "LEFT"))
+                left->setOnClick([step, dir]() { step(-dir); });
+            if (auto right = findControl<Button>(tag + "RIGHT"))
+                right->setOnClick([step, dir]() { step(dir); });
             if (auto button = findControl<Button>(tag)) {
                 _stepperLabels[tag] = button->text().text;
-                // K2 authors the label across its arrows: clicks go to the arrows.
-                button->setSelectable(false);
+                button->setSelectable(true);
+                button->setTextFitWidth(.84f);
+                if (auto frame = findControl<Button>("BTN_BACK")) {
+                    for (auto side : {"LEFT", "RIGHT"}) {
+                        auto arrow = findControl<Button>(tag + side);
+                        if (!arrow) continue;
+                        auto border = frame->border();
+                        auto hilight = frame->hilight();
+                        border.dimension = hilight.dimension = 4;
+                        arrow->setBorder(border);
+                        arrow->setHilight(hilight);
+                        arrow->setText(button->text());
+                        arrow->setBorderColor(_baseColor);
+                        arrow->setHilightColor(_hilightColor);
+                        arrow->setTextColor(_baseColor);
+                        arrow->setTextMessage(std::string_view(side) == "LEFT" ? "-" : "+");
+                    }
+                }
+                button->setOnClick([step, dir]() { step(dir); });
             }
-        }
+        };
+        const auto &gfx = _draft ? _game.graphicsForSettings(*_draft) : _game.options().graphics;
+        selector("BTN_TEXQUAL", kTexturePackSetting, 3, static_cast<int>(gfx.textureQuality), -1);
+        selector("BTN_ANTIALIAS", kGraphicsAntiAliasingSetting, 4, static_cast<int>(graphics::antiAliasing(gfx)), 1);
+        selector("BTN_ANISOTROPY", kGraphicsAnisotropySetting, 5, gfx.anisotropicFiltering, 1);
     }
 
     if (panelStem(_base) == "optresolution") {
@@ -622,6 +666,7 @@ void OptionsPanel::onGUILoaded() {
                                           "CB_SOFTSHADOWS", "CB_FORCESOFTWARE", "CB_REVBUTTONS",
                                           "CB_REVERSE_INGAME", "CB_FORCESPEED"};
     if (isAdvancedGraphics(panelStem(_base))) {
+        toggleTags.push_back("CB_FBENV");
         for (const auto &feature : graphics::graphicsFeatureToggles()) {
             toggleTags.push_back(feature.settingTag);
         }
@@ -644,9 +689,9 @@ void OptionsPanel::onGUILoaded() {
         _toggles.push_back(toggle);
         ToggleButton *raw = toggle.get();
         toggle->setOnClick([this, raw]() {
-            auto &settings = _game.userSettings();
+            auto &settings = settingsForPanel();
             if (raw->tag() == kVolumetricsTag) {
-                const auto &gfx = _game.options().graphics;
+                const auto &gfx = _draft ? _game.graphicsForSettings(*_draft) : _game.options().graphics;
                 const bool high = gfx.volumetrics && !gfx.highQualityVolumetrics;
                 settings.setBool(settingKey(*raw), !gfx.volumetrics || high);
                 settings.setBool(graphicsFeatureSetting(kVolumetricDetailTag), high);
@@ -654,7 +699,7 @@ void OptionsPanel::onGUILoaded() {
                 raw->toggle();
                 settings.setBool(settingKey(*raw), raw->isOn());
             }
-            _game.applyUserSettings(false);
+            if (!_draft) _game.applyUserSettings(false);
             refresh();
         });
     }
@@ -704,7 +749,7 @@ void OptionsPanel::onGUILoaded() {
     for (const char *tag : kDefaultTags) {
         if (auto button = findControl<Button>(tag)) {
             button->setOnClick([this]() {
-                auto &settings = _game.userSettings();
+                auto &settings = settingsForPanel();
                 for (auto &toggle : _toggles) {
                     settings.erase(settingKey(*toggle));
                 }
@@ -717,6 +762,7 @@ void OptionsPanel::onGUILoaded() {
                 if (isAdvancedGraphics(panelStem(_base))) {
                     settings.erase(kGraphicsAntiAliasingSetting);
                     settings.erase(kGraphicsAnisotropySetting);
+                    settings.erase(kTexturePackSetting);
                     settings.erase(graphicsFeatureSetting(kVolumetricDetailTag));
                 }
                 if (panelStem(_base) == "optkeymapping") {
@@ -725,7 +771,7 @@ void OptionsPanel::onGUILoaded() {
                     _game.padBindings().resetToDefaults();
                     _game.padBindings().storeSettings(settings);
                 }
-                _game.applyUserSettings(false);
+                if (!_draft) _game.applyUserSettings(false);
                 refresh();
             });
         }
@@ -752,6 +798,7 @@ void OptionsPanel::onGUILoaded() {
                 {"BTN_MOUSE", u8"\u041c\u044b\u0448\u044c"},
                 {"BTN_RESOLUTION", u8"\u0420\u0430\u0437\u0440\u0435\u0448\u0435\u043d\u0438\u0435 \u044d\u043a\u0440\u0430\u043d\u0430"},
                 {"BTN_ADVANCED", u8"\u0414\u043e\u043f\u043e\u043b\u043d\u0438\u0442\u0435\u043b\u044c\u043d\u043e"},
+                {"BTN_TEXQUAL", u8"Качество текстур"},
                 {"BTN_ANTIALIAS", u8"\u0421\u0433\u043b\u0430\u0436\u0438\u0432\u0430\u043d\u0438\u0435"},
                 {"BTN_ANISOTROPY", u8"\u0410\u043d\u0438\u0437\u043e\u0442\u0440\u043e\u043f\u043d\u0430\u044f \u0444\u0438\u043b\u044c\u0442\u0440\u0430\u0446\u0438\u044f"},
                 {"CB_LEVELUP", u8"\u0410\u0432\u0442\u043e\u043f\u043e\u0432\u044b\u0448\u0435\u043d\u0438\u0435 \u0443\u0440\u043e\u0432\u043d\u044f"},
@@ -768,7 +815,7 @@ void OptionsPanel::onGUILoaded() {
             };
             for (const auto &[tag, caption] : captions) translate(tag, caption);
             for (const char *tag : kDefaultTags) translate(tag, u8"\u041f\u043e \u0443\u043c\u043e\u043b\u0447\u0430\u043d\u0438\u044e");
-            translate("BTN_BACK", u8"\u041d\u0430\u0437\u0430\u0434");
+            translate("BTN_BACK", isAdvancedGraphics(panelStem(_base)) ? u8"ОК" : u8"\u041d\u0430\u0437\u0430\u0434");
             translate("BTN_OK", u8"\u041e\u041a");
             translate("BTN_CANCEL", u8"\u041e\u0442\u043c\u0435\u043d\u0430");
         }
@@ -777,7 +824,15 @@ void OptionsPanel::onGUILoaded() {
         auto frame = findControl<Button>("BTN_BACK");
         if (!frame) frame = findControl<Button>("BTN_DEFAULT");
         if (frame) for (auto &toggle : _toggles) {
-            _stepperLabels[toggle->tag()] = toggle->text().text;
+            // A reloaded GUI can already carry the last rendered state.
+            auto caption = toggle->text().text;
+            for (const std::string marker : {"[ON]", "[OFF]"}) {
+                for (auto pos = caption.find(marker); pos != std::string::npos; pos = caption.find(marker))
+                    caption.erase(pos, marker.size());
+            }
+            caption.erase(0, caption.find_first_not_of(" \t"));
+            caption.erase(caption.find_last_not_of(" \t") + 1);
+            _stepperLabels[toggle->tag()] = caption;
             toggle->setShowCheckedFill(false);
             auto border = frame->border();
             border.dimension = std::min(border.dimension, 6);
@@ -816,9 +871,25 @@ void OptionsPanel::refreshKeyList() {
     } catch (const std::exception &) {
     }
     events->clearItems();
-    for (const auto &info : keyActionInfos()) {
-        std::string label = info.action == KeyAction::CoopPing ? "Co-op Ping" :
-                            info.action == KeyAction::CoopChat ? "Co-op Chat" : info.name;
+    auto entries = keyActionInfos();
+    std::stable_partition(entries.begin(), entries.end(), [](const KeyActionInfo &entry) {
+        return entry.action >= KeyAction::CoopChat;
+    });
+    const auto *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
+    const bool ru = isTSL() && language && std::string_view(language) == "ru";
+    if (ru && events->protoItemOrNull()) {
+        if (auto font = _services.resource.fonts.get("fb_cyrillic")) events->protoItem().setTextFont(font);
+    }
+    for (const auto &info : entries) {
+        std::string label = info.name;
+        switch (info.action) {
+        case KeyAction::CoopPing: label = ru ? u8"Метка группы" : "Co-op Ping"; break;
+        case KeyAction::CoopChat: label = ru ? u8"Чат группы" : "Co-op Chat"; break;
+        case KeyAction::CoopAid: label = ru ? u8"Поднять / починить напарника" : "Revive / repair teammate"; break;
+        case KeyAction::CoopTrade: label = ru ? u8"Обмен (Story+)" : "Trade (Story+)"; break;
+        case KeyAction::CoopRoster: label = ru ? u8"Здоровье группы" : "Party health"; break;
+        default: break;
+        }
         if (table) {
             for (int row = 0; row < table->getRowCount(); ++row) {
                 if (table->getString(row, "name") == info.name) {
@@ -857,7 +928,7 @@ void OptionsPanel::refresh() {
             }
         }
     }
-    auto &settings = _game.userSettings();
+    auto &settings = settingsForPanel();
     for (auto &toggle : _toggles) {
         bool on = settings.getBool(settingKey(*toggle), toggleDefault(toggle->tag()));
         if (isTSL()) if (auto label = _stepperLabels.find(toggle->tag()); label != _stepperLabels.end())
@@ -889,7 +960,7 @@ void OptionsPanel::refresh() {
         refreshKeyList();
     }
     if (isAdvancedGraphics(panelStem(_base))) {
-        const auto &gfx = _game.options().graphics;
+        const auto &gfx = _draft ? _game.graphicsForSettings(*_draft) : _game.options().graphics;
         const auto *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
         const bool russian = isTSL() && language && std::string_view(language) == "ru";
         if (auto volume = findControl<ToggleButton>(kVolumetricsTag)) {
@@ -913,6 +984,13 @@ void OptionsPanel::refresh() {
                 button->setTextMessage(authored->second + ": " + value);
             }
         };
+        const char *quality[] {"High", "Medium", "Low"};
+        const char *qualityRu[] {u8"высокое", u8"среднее", u8"низкое"};
+        int active = static_cast<int>(gfx.textureQuality);
+        int selected = std::clamp(settingsForPanel().getInt(kTexturePackSetting, active), 0, 2);
+        std::string name = russian ? qualityRu[selected] : quality[selected];
+        if (selected != active) name += russian ? u8" (после перезапуска)" : " (restart required)";
+        label("BTN_TEXQUAL", name);
         label("BTN_ANTIALIAS", kAntiAliasingNames[static_cast<int>(graphics::antiAliasing(gfx))]);
         label("BTN_ANISOTROPY", kAnisotropyNames[std::clamp(gfx.anisotropicFiltering, 0, 4)]);
     }
@@ -920,7 +998,8 @@ void OptionsPanel::refresh() {
 
 bool OptionsPanel::toggleDefault(const std::string &tag) const {
     // Check boxes that mirror a running option start as that option.
-    auto &graphics = _game.options().graphics; // already the setting or its launch value
+    const auto &graphics = _draft ? _game.graphicsForSettings(*_draft) : _game.options().graphics;
+    if (tag == "CB_FBENV") return false;
     if (tag == "CB_GRASS") return graphics.grass;
     if (tag == "CB_SHADOWS") return graphics.shadows;
     if (tag == "CB_VSYNC") return graphics.vsync;
@@ -1090,6 +1169,8 @@ bool OptionsPanels::open(const std::string &requested) {
         }
         it = _panels.emplace(base, std::move(panel)).first;
     }
+    // Panels are cached. Start a fresh edit on every visit, never on refresh.
+    if (isAdvancedGraphics(panelStem(base))) it->second->_draft = _game.userSettings();
     it->second->refresh();
     _stack.push_back(base);
     return true;
@@ -1130,7 +1211,7 @@ void OptionsPanels::back() {
         _keyEntry.reset();
         _game.setPadCapture(nullptr);
     }
-    // Leaving a panel keeps what it set.
+    // Advanced graphics copies its draft to live settings only on acceptance.
     _game.applyUserSettings(true);
     if (auto panel = active()) {
         panel->refresh();

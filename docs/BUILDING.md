@@ -1,5 +1,9 @@
 # Building
 
+For the Force Bond campaign edition on Windows, start with the
+[OdysseyMP build and test guide](../ODYSSEYMP-BUILD.md). It lists the
+network and video dependencies and the options to build without the upstream GUI tools.
+
 The engine is a CMake project (CMake 3.16 or newer, C++17). Every program lands in
 `build/bin` (with a multi-config generator such as Visual Studio, `build/bin` or
 `build/bin/Release`, depending on the CMake version and generator):
@@ -8,6 +12,7 @@ The engine is a CMake project (CMake 3.16 or newer, C++17). Every program lands 
 |---|---|---|
 | `engine` | the game | always built |
 | `tests` | the unit tests (GoogleTest) | `BUILD_TESTS` (ON) |
+| `odysseymp_regression_tests` | focused Force Bond regression suite | `BUILD_TESTS` (ON) |
 | `texgen` | the Surface Detail map generator ([texgen.md](texgen.md)) | `BUILD_TEXGEN` (ON) |
 | `shaderpack` | packs `glsl/` into `shaderpack.erf` next to the engine; runs as part of every build | always built |
 | `launcher`, `toolkit` | upstream reone's launcher and resource toolkit; need wxWidgets | `BUILD_LAUNCHER`, `BUILD_TOOLKIT` (ON) |

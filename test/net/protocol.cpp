@@ -668,7 +668,7 @@ TEST(NetProtocol, notice_round_trips_and_rejects_control_characters) {
     expectEveryTruncationRejected<Notice>(bytes);
     notice.text = "bad\nline";
     EXPECT_FALSE(decode(encode(notice), out));
-    bytes[1] = static_cast<uint8_t>(NoticeKind::ReaderMessage) + 1;
+    bytes[1] = static_cast<uint8_t>(NoticeKind::RoomLoop) + 1;
     EXPECT_FALSE(decode(bytes, out));
 }
 

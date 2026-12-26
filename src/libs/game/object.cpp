@@ -29,6 +29,7 @@
 #include "reone/game/di/services.h"
 #include "reone/game/equipmentrules.h"
 #include "reone/game/game.h"
+#include "reone/game/coopsession.h"
 #include "reone/game/object/item.h"
 #include "reone/game/script/savedsituation.h"
 #include "reone/resource/provider/scripts.h"
@@ -957,6 +958,14 @@ std::shared_ptr<Item> Object::addItem(const std::string &resRef, int stackSize, 
 }
 
 void Object::addItem(const std::shared_ptr<Item> &item) {
+    insertItem(item, true);
+}
+
+void Object::addReplicatedStack(const std::shared_ptr<Item> &item) {
+    insertItem(item, false);
+}
+
+void Object::insertItem(const std::shared_ptr<Item> &item, bool mergeStacks) {
     if (!item || (!item->isRuntimeLive() && !item->isPresentationOnly())) {
         throw ValidationException("Cannot own a non-live runtime item");
     }
@@ -986,14 +995,13 @@ void Object::addItem(const std::shared_ptr<Item> &item) {
         }
         return;
     }
-    for (const auto &existing : _items) {
-        if (!existing->isStackCompatibleWith(*item)) {
-            continue;
-        }
-        if (existing->mergeStackFrom(*item)) {
-            item->setOwner(0);
-            _game.destroyRuntimeObjectGraph(item);
-            return;
+    if (mergeStacks) {
+        for (const auto &existing : _items) {
+            if (existing->isStackCompatibleWith(*item) && existing->mergeStackFrom(*item)) {
+                item->setOwner(0);
+                _game.destroyRuntimeObjectGraph(item);
+                return;
+            }
         }
     }
     std::vector<std::shared_ptr<Item>> replacement(_items);
@@ -1105,6 +1113,24 @@ void Object::faceAwayFrom(const Object &other) {
     updateTransform();
 }
 
+// Stock TSL drops represent a balance, like credits. Consume only on
+// transfer into the party, leaving container creation and save loading alone.
+static bool collectPartyMaterial(Game &game, Object &receiver, const Item &item) {
+    if (!game.isTSL() || !game.coop() || !game.coop()->isHost() || !game.coop()->hasLobbyRules()) return false;
+    auto &party = game.party();
+    if (&receiver != party.player().get() && &receiver != party.actualPlayer().get()) return false;
+    const auto &ref = item.blueprintResRef();
+    const bool chemical = boost::iequals(ref, "chem_00001");
+    if (!chemical && !boost::iequals(ref, "compont_00001")) return false;
+    auto components = party.persistedState().itemComponent;
+    auto chemicals = party.persistedState().itemChemical;
+    auto &quantity = chemical ? chemicals : components;
+    if (item.stackSize() < 1 || quantity > uint32_t(INT32_MAX - item.stackSize())) return false;
+    quantity += item.stackSize();
+    party.setCraftingMaterials(components, chemicals);
+    return true;
+}
+
 bool Object::moveDropableItemTo(uint32_t itemId, Object &other) {
     auto it = std::find_if(_items.begin(), _items.end(), [itemId](const auto &item) {
         return item && item->id() == itemId;
@@ -1117,7 +1143,10 @@ bool Object::moveDropableItemTo(uint32_t itemId, Object &other) {
     if (Creature *creature = dyn_cast<Creature>(this)) {
         creature->itemAttributes().removeItem(item);
     }
-    if (_game.party().isMember(other) && item->isCredits()) {
+    if (collectPartyMaterial(_game, other, *item)) {
+        item->setOwner(0);
+        _game.destroyRuntimeObjectGraph(item);
+    } else if (_game.party().isMember(other) && item->isCredits()) {
         _game.party().giveGold(item->stackSize());
         item->setOwner(0);
         _game.destroyRuntimeObjectGraph(item);
@@ -1141,7 +1170,10 @@ void Object::moveDropableItemsTo(Object &other) {
             }
             // Credits looted by the party feed the shared gold pool instead of
             // the inventory; the stack size is the credit amount.
-            if (otherInParty && item->isCredits()) {
+            if (collectPartyMaterial(_game, other, *item)) {
+                item->setOwner(0);
+                _game.destroyRuntimeObjectGraph(item);
+            } else if (otherInParty && item->isCredits()) {
                 _game.party().giveGold(item->stackSize());
                 item->setOwner(0);
                 _game.destroyRuntimeObjectGraph(item);

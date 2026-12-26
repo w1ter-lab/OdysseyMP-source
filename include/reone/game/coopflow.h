@@ -54,11 +54,13 @@ public:
     /** A player joined or dropped mid-check. */
     void addPlayer(Player player);
     void removePlayer(uint32_t key);
+    void participantDisconnected(uint32_t key);
     /** The host moves the party now. */
     void force() { _forced = true; }
 
     /** Passed or Cancelled end the check (active() turns false). */
     Outcome evaluate(float now);
+    Outcome evaluateGroup(float now);
 
     uint16_t secondsLeft(float now) const;
 

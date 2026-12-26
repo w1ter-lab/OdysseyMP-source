@@ -15,7 +15,7 @@ from utility.common.geometry import Vector3, Vector4
 
 
 CAMERAS = {
-    115: ((0.0, 64.5, 23.8), (0.0, 72.6, 22.65), 65),
+    115: ((0.0, 65.2, 23.22), (0.0, 72.6, 22.63), 43),
     101: ((372.0, 10.0, 26.5), (387.0, 34.0, 33.2), 60),
     103: ((0.0, 66.0, 23.65), (0.0, 73.1, 22.65), 63),
     104: ((2.5, 42.1, 23.7), (2.5, 35.4, 22.3), 59),
@@ -147,6 +147,7 @@ def add_cinematics(game, archive, area_name, git, panel_bytes, refs):
     tracks = [f"{key}_{lang}" for key in VOICES.values() for lang in ("en", "ru")]
     for key in tracks + list(SCORES.values()):
         archive.set_data(key, T.WAV, (audio / f"{key}.wav").read_bytes())
+    archive.set_data("ms_wind",T.WAV,(audio/"ms_wind.wav").read_bytes())
     # A disconnected piece of the retail Polar Plateau is a snowy exterior
     # shared by the landing cameras and the optional Whiteout excursion.
     installation = Installation(game)

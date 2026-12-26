@@ -80,6 +80,10 @@ private:
 
     Place _place;
     bool _open {false};
+    unsigned char _rulesOpen {0};
+    bool _rulesSaved {false};
+    bool _codesOpen {false};
+    void renderRules();
     Controls _controls;
     View _view {View::Idle};
     std::string _message; // the last failure, shown on the idle page
@@ -90,6 +94,8 @@ private:
     std::function<void()> _loadGame;
     std::function<void()> _onClosed;
     bool _endRequested {false};
+    uint32_t _selectedGuest {0};
+    void clearLobbySelection();
     uint64_t _checkpointRequest {0};
     std::string _checkpointMessage;
     void saveCheckpoint();

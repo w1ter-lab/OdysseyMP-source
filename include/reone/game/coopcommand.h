@@ -62,6 +62,7 @@ enum class CoopBench {
 };
 
 CoopBench coopScriptBench(Game &game, const std::string &script);
+CoopBench coopTerminalBench(Game &game, const std::string &dialogResRef);
 
 /**
  * Is the conversation on the screen one player's own, not a shared scene? A workbench's or

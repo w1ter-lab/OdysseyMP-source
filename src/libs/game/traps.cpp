@@ -134,8 +134,15 @@ void updateTrapDetection(Game &game, Area &area) {
     }
     int shift = trapDCShift(game);
     float range2 = kTrapDetectRange * kTrapDetectRange;
-    for (int i = 0; i < party.getSize(); ++i) {
-        auto member = party.getMember(i);
+    std::vector<std::shared_ptr<Creature>> observers;
+    for (int i = 0; i < party.getSize(); ++i) observers.push_back(party.getMember(i));
+    if (auto coop = game.coop(); coop && coop->isHost()) {
+        for (const auto &object : area.getObjectsByType(ObjectType::Creature)) {
+            if (coop->isPlayerControlled(object->id()) && !party.isMember(*object))
+                observers.push_back(std::static_pointer_cast<Creature>(object));
+        }
+    }
+    for (const auto &member : observers) {
         if (!member || member->isDead()) {
             continue;
         }
@@ -169,7 +176,11 @@ bool performTrapSkill(Game &game, ServicesView &services, Creature &actor, Trigg
         !actor.attributes().hasSkill(SkillType::Demolitions)) {
         return true;
     }
-    if (!actor.navigateTo(trap.trapCenter(), true, kTrapApproachDistance, dt)) {
+    // Stop outside the pressure plate, including the last movement step.
+    float approach = kTrapApproachDistance;
+    if (game.coop() && game.module() && game.module()->name() == "103per" &&
+        trap.tag().rfind("g_t_sonic02_emer", 0) == 0) approach = 1.85f;
+    if (!actor.navigateTo(trap.trapCenter(), true, approach, dt)) {
         return false;
     }
     actor.face(trap);

@@ -80,6 +80,8 @@ constexpr const char *kGraphicsSharpenSetting = "optgraphicsadv.CB_SHARPEN";
 constexpr const char *kGraphicsAntiAliasingSetting = "graphics.antialiasing"; /**< 0 none, 1 FXAA, 2 SMAA, 3 TAA */
 /** The settings key of a Tier 2 check box: optgraphicsadv.<settingTag>. */
 inline std::string graphicsFeatureSetting(const char *settingTag) { return std::string("optgraphicsadv.") + settingTag; }
+constexpr const char *kTexturePackSetting = "graphics.texturePack";
+constexpr const char *kEnvironmentSetting = "optgraphicsadv.CB_FBENV";
 constexpr const char *kGraphicsAnisotropySetting = "graphics.anisotropy";     /**< log2: 0 off .. 4 16x */
 
 struct GameOptions {

@@ -34,7 +34,7 @@ public:
         _usage(usage) {
     }
 
-    void load();
+    void load(const std::string &source = {});
 
     std::shared_ptr<Texture> texture() const { return _texture; }
     const ByteBuffer &txiData() const { return _txiData; }
@@ -65,7 +65,7 @@ private:
     ByteBuffer _txiData;
 
     void loadLayers();
-    void loadFeatures();
+    void loadFeatures(const std::string &source);
 
     void loadTexture();
 

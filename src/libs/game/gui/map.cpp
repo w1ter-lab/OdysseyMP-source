@@ -100,6 +100,35 @@ void Map::render(Mode mode, const glm::vec4 &bounds, float scale) {
         renderNotes(mode, bounds, scale);
         renderPartyMembers(mode, bounds, scale);
         renderPartyLeader(mode, bounds, scale);
+        auto *coop = _game.coop();
+        auto leader = _game.party().getLeader();
+        if (!coop || !leader) return;
+        const double now = coop->chatNow();
+        for (auto shown : coop->pingBoard().active(now)) {
+            const auto &m = *shown.marker;
+            auto at = markerScreenPosition(mode, bounds, scale, {m.position.x, m.position.y}, glm::vec2(leader->position()));
+            const float radius = std::max(5.f, scale * 8.f) * (1.1f + .12f * std::sin(float(now) * 6.f));
+            if (!std::isfinite(at.x) || !std::isfinite(at.y) ||
+                at.x < bounds.x + radius || at.y < bounds.y + radius ||
+                at.x > bounds.x + bounds.z - radius || at.y > bounds.y + bounds.w - radius) continue;
+            const auto c = chatColour(m.colour);
+            glm::vec3 color(c.r, c.g, c.b);
+            if (m.kind == net::PingKind::Danger || m.kind == net::PingKind::Attack) color = {1,.42f,.28f};
+            if (m.kind == net::PingKind::Help) color = {.35f,1,.63f};
+            // Four corners keep the centre transparent over the player's arrow.
+            for (float dx : {-1.f, 1.f}) for (float dy : {-1.f, 1.f}) {
+                auto p = at + glm::vec2(dx,dy) * radius * .75f;
+                glm::mat4 transform = glm::translate(glm::mat4(1), glm::vec3(p - radius * .25f, 0));
+                transform = glm::scale(transform, glm::vec3(radius*.5f, radius*.5f, 1));
+                _services.graphics.uniforms.setLocals([&](auto &locals) {
+                    locals.reset();
+                    locals.model = transform;
+                    locals.color = glm::vec4(color, shown.alpha);
+                });
+                _services.graphics.context.useProgram(_services.graphics.shaderRegistry.get(ShaderProgramId::mvpColor));
+                _services.graphics.meshRegistry.get(MeshName::quad).draw(_services.graphics.statistic);
+            }
+        }
     });
 }
 

@@ -307,6 +307,7 @@ add_test(NAME UnitTests COMMAND tests)
 
 # Focused engine-adaptation checks, without compiling unrelated UI/tool tests.
 add_executable(odysseymp_regression_tests EXCLUDE_FROM_ALL
+    ${TESTS_SOURCE_DIR}/game/startupsettings.cpp
     ${TESTS_SOURCE_DIR}/fixtures/engine.cpp
     ${TESTS_SOURCE_DIR}/fixtures/sharedgame.cpp
     ${TESTS_SOURCE_DIR}/fixtures/odysseymp.cpp

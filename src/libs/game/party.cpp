@@ -441,9 +441,19 @@ bool Party::addMember(int npc, std::shared_ptr<Creature> creature) {
                 return member.npc != kNpcPlayer &&
                        member.npc != _persistedState.controlledNpc;
             });
-        if (!isRosterAvailable({RosterKind::Npc, npc}) ||
-            (npc != _persistedState.controlledNpc && activeCompanions >= 2) ||
-            !bindRosterCreature({RosterKind::Npc, npc}, creature)) {
+        if (npc != _persistedState.controlledNpc && activeCompanions >= 2) {
+            return false;
+        }
+        const RosterIdentity identity{RosterKind::Npc, npc};
+        // a_zukamand creates p_visas when SpawnAvailableNPC fails. The
+        // boarding script then explicitly adds this same actor to the party.
+        if (!isRosterAvailable(identity) &&
+            !(npc == 9 && creature->tag() == "visasmarr" && creature->blueprintResRef() == "p_visas" &&
+              _game.isTSL() && _game.module() && _game.module()->name() == "851nih" &&
+              addAvailableRosterRecord(identity, creature))) {
+            return false;
+        }
+        if (!bindRosterCreature(identity, creature)) {
             return false;
         }
     }

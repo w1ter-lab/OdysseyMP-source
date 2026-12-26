@@ -64,6 +64,16 @@ void StoreGUI::onGUILoaded() {
     bindControls();
     centerRootInCanvas(isTSL() ? 800 : 640, isTSL() ? 600 : 480);
 
+    if (isTSL()) {
+        int category = 0;
+        for (auto tag : {"BTN_ALL","BTN_WEAPONS","BTN_ARMOR","BTN_MISC"}) {
+            if (auto btn = findControl<Button>(tag)) btn->setOnClick([this,category]() {
+                _browser.category=category;
+                refresh();
+            });
+            ++category;
+        }
+    }
     auto &strings = _services.resource.strings;
     _buyText = strings.getText(kBuyStrRef);
     _sellText = strings.getText(kSellStrRef);
@@ -139,6 +149,7 @@ void StoreGUI::update(float dt) {
 }
 
 void StoreGUI::open() {
+    _browser = {};
     _mode = Mode::Buy;
     _shownGold = -1;
     _signature.clear();
@@ -150,6 +161,7 @@ void StoreGUI::close() {
 }
 
 void StoreGUI::setMode(Mode mode) {
+    _browser = {};
     _mode = mode;
     _signature.clear();
     refresh();
@@ -175,9 +187,26 @@ std::vector<std::pair<uint32_t, int>> StoreGUI::signatureOf(const std::vector<st
 
 void StoreGUI::refresh() {
     const StoreSession &session = _game.storeSession();
+    if (isTSL()) {
+        int group=0;
+        for (auto tag : {"BTN_ALL","BTN_WEAPONS","BTN_ARMOR","BTN_MISC"}) {
+            if (auto btn=findControl<Button>(tag)) btn->setSelected(_browser.category==group);
+            ++group;
+        }
+    }
     auto items = currentItems();
     auto previous = selectedItem();
     _signature = signatureOf(items);
+    if (_browser.category) {
+        items.erase(std::remove_if(items.begin(),items.end(),[&](const auto &item) {
+            int group = item->weaponType()!=WeaponType::None ? 1 : item->isEquippable()?2:3;
+            return group!=_browser.category;
+        }),items.end());
+    }
+    std::map<uint32_t,std::string> names;
+    for (auto &item : items) names.emplace(item->id(),item->menuName());
+    _browser.apply(items,[&](const auto &i){return names.at(i->id());},[](const auto &i){return i->stackSize();},
+        [&](const auto &i){return _mode==Mode::Buy ? session.buyPrice(*i) : session.sellPrice(*i);});
     _shownItems = std::move(items);
     _shownGold = _game.party().gold();
 
@@ -211,7 +240,7 @@ void StoreGUI::refresh() {
         for (const auto &item : _shownItems) {
             ListBox::Item row;
             row.tag = std::to_string(item->id());
-            row.text = item->localizedName();
+            row.text = names.at(item->id());
             row.iconTexture = item->icon();
             row.iconFrame = itemFrameTexture(item->stackSize());
             if (item->stackSize() > 1 && !(buy && item->isInfinite())) {
@@ -228,6 +257,7 @@ void StoreGUI::refresh() {
             }
         }
         list->setSelectedItemIndex(_shownItems.empty() ? -1 : index);
+        list->setItemOffset(std::max(0,index-std::max(1,list->visibleItemCount())+1));
     }
     _describedIndex = -2;
     refreshSelection();

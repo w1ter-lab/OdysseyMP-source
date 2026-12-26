@@ -18,6 +18,8 @@ namespace game {
 class Creature;
 class Game;
 
+bool coopStorySpectates(Game &game);
+
 /**
  * Co-op stand-ins (co-op design notes item 12, design note coop_standins).
  *

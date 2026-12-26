@@ -20,6 +20,7 @@
 #include "reone/resource/format/lytreader.h"
 #include "reone/resource/resources.h"
 #include "reone/system/stream/memoryinput.h"
+#include "reone/system/exception/validation.h"
 
 namespace reone {
 
@@ -32,7 +33,11 @@ std::shared_ptr<Layout> Layouts::doGet(std::string resRef) {
     }
     auto stream = MemoryInputStream(res->data);
     LytReader lyt;
-    lyt.load(stream);
+    try {
+        lyt.load(stream);
+    } catch (const ValidationException &e) {
+        throw ValidationException(resRef + ".lyt " + e.what());
+    }
     return std::make_shared<Layout>(lyt.layout());
 }
 

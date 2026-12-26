@@ -45,6 +45,7 @@ public:
 
     /** Selects, but does not activate, a reply for a scripted visual capture. */
     void selectReplyForCapture(int index);
+    const gui::ListBox &replyList() const { return *_controls.LB_REPLIES; }
 
     PresentationReport presentationReport() const override;
 

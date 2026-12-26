@@ -219,7 +219,13 @@ public:
      * PlayRoomAnimation: loop the room model's "scriptloopNN" animation,
      * replacing the previous script loop. False if no such room/animation.
      */
-    bool playRoomAnimation(const std::string &room, int animation);
+    struct RoomLoop {
+        int animation;
+        uint64_t revision;
+    };
+    bool playRoomAnimation(const std::string &room, int animation, float phase = 0.0f);
+    const auto &roomLoops() const { return _roomScriptLoops; }
+    float roomLoopPhase(const std::string &room) const;
 
     /** RevealMap: the explored grid over this area's map. */
     MapExploration &mapExploration() { return _mapExploration; }
@@ -458,7 +464,8 @@ private:
     AreaMusic _musicState;
     std::map<std::string, float> _roomAmbientScale;
     float _combatExcitement {0.0f}; /**< seconds of battle music left */
-    std::unordered_map<std::string, std::string> _roomScriptLoops;
+    std::unordered_map<std::string, RoomLoop> _roomScriptLoops;
+    uint64_t _roomLoopRevision {0};
     MapExploration _mapExploration;
     Timer _heartbeatTimer;
     bool _unescapable {false};

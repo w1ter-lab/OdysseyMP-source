@@ -4138,6 +4138,8 @@ TEST(ScriptedPlotXP, journal_dialogue_and_explicit_contributions_accumulate_in_o
     StubConsole console;
     EXPECT_CALL(engine.resourceModule().gffs(), get("global", ResType::Jrl))
         .WillOnce(Return(makeJournalWithPlotXP()));
+    EXPECT_CALL(engine.resourceModule().gffs(), get("ms_journal", ResType::Jrl))
+        .WillOnce(Return(std::shared_ptr<Gff>{}));
     EXPECT_CALL(engine.resourceModule().twoDas(), get("plot"))
         .Times(3)
         .WillRepeatedly(Return(makePlotTable()));
@@ -4173,6 +4175,8 @@ TEST(ScriptedPlotXP, rejected_duplicate_journal_entry_does_not_award_again) {
     StubConsole console;
     EXPECT_CALL(engine.resourceModule().gffs(), get("global", ResType::Jrl))
         .WillOnce(Return(makeJournalWithPlotXP()));
+    EXPECT_CALL(engine.resourceModule().gffs(), get("ms_journal", ResType::Jrl))
+        .WillOnce(Return(std::shared_ptr<Gff>{}));
     EXPECT_CALL(engine.resourceModule().twoDas(), get("plot"))
         .WillOnce(Return(makePlotTable()));
     Game game(GameID::KotOR, "", engine.options(), engine.services(), console);
@@ -6327,6 +6331,16 @@ TEST(CreatureVitality, dead_serialized_creature_is_not_healed_by_derivation) {
     EXPECT_EQ(0, creature->currentHitPoints());
     EXPECT_EQ(0, creature->serializedCurrentHitPoints());
     EXPECT_TRUE(creature->isDead());
+
+    // Positive runtime HP can serialize below zero after permanent bonuses.
+    for (bool alive : {false, true}) {
+        auto low = vitalityCreatureRecord(30, -4, 36, 12, 3, {FeatType::Toughness});
+        low->fields().push_back(Gff::Field::newByte("Dead", !alive));
+        auto restored = game.newCreature(*low, testDetachedIdentity());
+        EXPECT_EQ(alive ? 2 : -4, restored->currentHitPoints());
+        EXPECT_EQ(!alive, restored->isDead());
+        EXPECT_EQ(-4, restored->serializedCurrentHitPoints());
+    }
 }
 
 TEST(SavedRuntimeState, restores_saved_creature_death_from_current_hit_points) {

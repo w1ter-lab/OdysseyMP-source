@@ -287,6 +287,8 @@ private:
     void showCategoryChoice();
     void refreshSelectList();
     void describeSelectItem();
+    void activateSelectRow();
+    int craftingRowCount() const;
     std::shared_ptr<Item> selectedSelectItem() const;
     /** Back to the page that lists items: K2's workbench page, K1's items page. */
     void returnToItemList();

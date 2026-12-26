@@ -115,6 +115,10 @@ void OpenRescueAirlock(object world) {
 }
 
 void ShowRescueRoute() {
+    CreateObject(OBJECT_TYPE_PLACEABLE, "ms_route_light", StagePosition(-1.0, 34.0, 21.4, 0.0));
+    CreateObject(OBJECT_TYPE_PLACEABLE, "ms_route_light", StagePosition(-11.6, 37.6, 21.4, 0.0));
+    CreateObject(OBJECT_TYPE_PLACEABLE, "ms_route_light", StagePosition(-18.2, 46.7, 21.4, 0.0));
+    CreateObject(OBJECT_TYPE_PLACEABLE, "ms_route_light", StagePosition(-11.6, 56.3, 21.4, 0.0));
     CreateObject(OBJECT_TYPE_PLACEABLE, "ms_route_light", StagePosition(-6.5, 33.0, 21.7, 0.0));
     CreateObject(OBJECT_TYPE_PLACEABLE, "ms_route_light", StagePosition(-15.6, 42.0, 21.4, 0.0));
     CreateObject(OBJECT_TYPE_PLACEABLE, "ms_route_light", StagePosition(-16.1, 53.0, 21.4, 0.0));
@@ -356,7 +360,7 @@ void PrepareBroadcast(object world, string tag) {
     if (tag == "ms_greeting") {
         if (stage >= 3) {
             Cue(MS_CHAPTER_PREVIEW);
-            if (MS_CINEMATIC && stage != 4) StartScene("ms_preview");
+            if (MS_CINEMATIC && stage != 4) { SetGlobalBoolean("FB_SHOW_OFF",TRUE); StartScene("ms_preview"); }
             return;
         }
         if (!MessagesRecorded(world)) {
@@ -370,7 +374,7 @@ void PrepareBroadcast(object world, string tag) {
             PrintString("[Midnight Signal] broadcast recording prepared");
             if (MS_CINEMATIC) SetGlobalBoolean("FB_MEDAL_studio", TRUE);
             Cue(MS_CHAPTER_PREVIEW);
-            if (MS_CINEMATIC) StartScene("ms_preview");
+            if (MS_CINEMATIC) { SetGlobalBoolean("FB_SHOW_OFF",TRUE); StartScene("ms_preview"); }
         }
         return;
     }
@@ -389,6 +393,7 @@ void PrepareBroadcast(object world, string tag) {
     if (!GetIsObjectValid(installed)) return;
     if (MS_CINEMATIC) RepairAt(StagePosition(22.4,54.7,22.28,0.0));
     SetLocalBoolean(world, 18, TRUE);
+    if(MS_CINEMATIC) CreateObject(OBJECT_TYPE_PLACEABLE,"ms_heat_lamp",StagePosition(-5.95,70.7,21.45,0.0));
     SetPlaceableIllumination(OBJECT_SELF, TRUE);
     CreateObject(OBJECT_TYPE_PLACEABLE, "ms_beacon_glow", StagePosition(23.1, 54.6, 21.4, 0.0));
     PrintString("[Midnight Signal] antenna coupling installed");
@@ -408,10 +413,23 @@ void main() {
         if (MS_CINEMATIC && tag == "ms_cargo" && stage < 2) { Cue(MS_PENDING); return; }
         if (tag == "ms_log") { SetLocalBoolean(world, 10, TRUE); Cue(MS_JOURNAL); }
         if (tag == "ms_map") { SetLocalBoolean(world, 11, TRUE); Cue(MS_DIAGRAM); }
-        if (tag == "ms_cargo") { SetLocalBoolean(world, 12, TRUE); Cue(MS_CARGO); }
+        if (tag == "ms_cargo") {
+            if (!GetLocalBoolean(world,12) && GetLocalBoolean(world,10) && GetLocalBoolean(world,11)) {
+                object shadow=CreateObject(OBJECT_TYPE_PLACEABLE,"ms_glimpse",StagePosition(8.7,62.2,22.17,0.0));
+                DelayCommand(2.4,DestroyObject(shadow));
+                ApplyEffectAtLocation(DURATION_TYPE_INSTANT,EffectVisualEffect(MS_RADIO_STATIC),GetLocation(OBJECT_SELF));
+            }
+            SetLocalBoolean(world,12,TRUE);
+            Cue(MS_CARGO);
+        }
         return;
     }
     if (tag == "ms_archive") {
+        if(stage==3 && GetLocalBoolean(world,10) && GetLocalBoolean(world,11) && GetLocalBoolean(world,12)){
+            SetGlobalBoolean("FB_SHOW_ECHO",TRUE);
+            Cue(MS_GN_FAINT);
+            return;
+        }
         if (stage != 5 || !GetLocalBoolean(world, 10) || !GetLocalBoolean(world, 11) || !GetLocalBoolean(world, 12)) {
             Cue(MS_SILENT);
         } else if (!GetLocalBoolean(world, 13)) {
@@ -457,6 +475,10 @@ void main() {
         int relay = tag == "ms_relay";
         if (MS_CINEMATIC && !GetLocalBoolean(world, 20)) { StartScene("ms_intro"); return; }
         if (MS_CINEMATIC && !GetLocalBoolean(world, relay ? 1 : 2)) {
+            object tuning=GetObjectByTag("ms_tune");
+            if (relay && GetIsObjectValid(tuning) && GetLocalNumber(tuning,1)!=2) { Cue(MS_GN_TUNE); return; }
+            object fuse=GetObjectByTag("ms_fuse");
+            if (!relay && GetIsObjectValid(fuse) && !GetLocalBoolean(fuse,1)) { Cue(MS_GN_BURN); return; }
             if (relay) {
                 RepairAt(StagePosition(2.8,30.46,22.8,0.0));
                 CreateObject(OBJECT_TYPE_PLACEABLE, "ms_power_lamp", StagePosition(2.8, 30.35, 21.4, 0.0));
@@ -467,6 +489,8 @@ void main() {
                 CreateObject(OBJECT_TYPE_PLACEABLE, "ms_heat_lamp", GetLocation(GetObjectByTag("ms_heat")));
                 ApplyEffectAtLocation(DURATION_TYPE_INSTANT, EffectVisualEffect(MS_HEATER_SOUND),
                                       StagePosition(5.7, 37.5, 22.0, 0.0));
+                object steam=CreateObject(OBJECT_TYPE_PLACEABLE,"ms_steam",StagePosition(4.43,37.5,21.5,0.0));
+                DelayCommand(4.0,DestroyObject(steam));
                 ClearSnow();
             }
         }
@@ -496,8 +520,8 @@ void main() {
             if (MS_CINEMATIC) {
                 float x = first ? 380.0 : 394.0;
                 RunwayLight(x, 19.2);
-                RunwayLight(x, 25.0);
-                RunwayLight(x, 31.0);
+                DelayCommand(0.33,RunwayLight(x, 25.0));
+                DelayCommand(0.66,RunwayLight(x, 31.0));
             }
         }
         SetLocalBoolean(world, first ? 3 : 4, TRUE);
@@ -537,7 +561,7 @@ void main() {
         if (stage == 5) { Cue(MS_COMPLETE); return; }
         if (stage == 4) { return; }
         if (!MS_FINALE_OPEN) { Cue(MS_CLOSED); return; }
-        if (MS_CINEMATIC) { StartScene("ms_finale"); return; }
+        if (MS_CINEMATIC) { SetGlobalBoolean("FB_SHOW_OFF",TRUE); StartScene("ms_finale"); return; }
         SetLocalNumber(world, 0, 4);
         Cue(MS_THREE);
         DelayCommand(1.0, Cue(MS_TWO));

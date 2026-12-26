@@ -36,6 +36,7 @@
 #include "reone/game/object/item.h"
 #include "reone/game/object/module.h"
 #include "reone/game/object/placeable.h"
+#include "reone/game/object/trigger.h"
 #include "reone/game/object/sound.h"
 #include "reone/audio/mixer.h"
 #include "reone/audio/source.h"
@@ -220,6 +221,7 @@ void forgetRejoinToken(const std::filesystem::path &store, const std::string &se
     }
 }
 
+#include "cooplobbyrules.inc"
 CoopSession::CoopSession(Game &game, CoopConfig config, std::unique_ptr<ITransport> transport) :
     _game(game),
     _config(std::move(config)),
@@ -238,6 +240,7 @@ CoopSession::CoopSession(Game &game, CoopConfig config, std::unique_ptr<ITranspo
         // Hosting can start after the current area has already been loaded.
         onModuleStructureLoaded();
     }
+    loadLobbyRules();
     _pauseCooldown.setSeconds(_config.pauseCooldown);
     _scale = coopEnemyScale(1, _config.enemyScaling);
     info(std::string("Co-op: ") + coopRoleName(_config.role) + " session, mode " + _config.mode + ", over " +
@@ -250,7 +253,7 @@ bool CoopSession::ownCharacters() const {
 
 CoopSession::~CoopSession() {
     if (_transport) {
-        Bye bye {"session ended"};
+        Bye bye {isHost() && _hostEnded ? "campaign complete" : "session ended"};
         auto bytes = encode(bye);
         if (isHost()) {
             for (auto &[connection, client] : _clients) {
@@ -290,7 +293,7 @@ void CoopSession::send(ConnectionId connection, const std::vector<uint8_t> &data
 // Network
 
 void CoopSession::pollNetwork() {
-    if (isClient() && _moduleHeld && _guestSent) {
+    if (isClient() && _clientState == ClientState::Joined && _moduleHeld && _guestSent) {
         _moduleHeld = false;
         clientEnterModule();
         if (_game.currentScreen() == Game::Screen::CharacterGeneration) {
@@ -344,6 +347,7 @@ void CoopSession::pollNetwork() {
                 break;
             case TransportEventType::Message:
                 _bytesReceived += event.data.size();
+                _lastHostMessage = std::chrono::steady_clock::now();
                 clientHandleMessage(event.data);
                 break;
             }
@@ -352,6 +356,7 @@ void CoopSession::pollNetwork() {
             }
         }
     }
+    updatePartyActivity();
     if (isHost()) {
         // Polling continues on wall time even when a movie freezes game ticks.
         const std::string movie = _game._movie ? _hostMovieName : std::string();
@@ -414,6 +419,26 @@ bool finalServiceFailure(const std::string &reason) {
 void CoopSession::clientHandleDisconnect(const std::string &reason) {
     _hostConnection = 0;
     _disconnectReason = reason;
+    // The host may finish or cancel these while the connection is down.
+    // Same-area resync deliberately keeps the world, so clear transient UI here.
+    if (_readyPromptSerial && _game._confirmPopup && _game._confirmPopup->isVisible() &&
+        _game._confirmPopup->serial() == _readyPromptSerial) {
+        _game._confirmPopup->hide();
+    }
+    _readyPromptSerial = 0;
+    _clientReady = {};
+    _clientReadyPrompted = 0;
+    _clientReadyAnswered = false;
+    _exchange = {};
+    _sentMenu = {};
+    _votePrompt = {};
+    if (_clientState!=ClientState::Rejected && (reason=="kicked" || reason=="lobby:reserved" || reason=="lobby:closed")) {
+        _clientState=ClientState::Rejected;
+        _reconnecting=false;
+        _reject.reason=reason=="kicked"?RejectReason::Kicked:RejectReason::Declined;
+        _reject.detail=reason=="lobby:reserved"?"Seats reserved for reconnecting players":
+            reason=="lobby:closed"?"Lobby closed to new players":"removed by the host";
+    }
     if (_clientState == ClientState::Rejected) {
         warn("Co-op: disconnected from host after a rejection: " + reason);
         return;
@@ -532,8 +557,9 @@ void CoopSession::hostDropClient(ConnectionId connection, const std::string &rea
         // Free Mode: a character the host never let in is not kept.
         hostRetireGuest(client.name, false);
     }
-    if (_ready.active()) {
-        _ready.removePlayer(client.clientId);
+    if (_ready.active() && client.welcomed && client.clientId) {
+        if (hasLobbyRules()) _ready.participantDisconnected(client.clientId);
+        else _ready.removePlayer(client.clientId);
     }
     if (_miniGame.running() && _miniGame.client() == client.clientId) {
         // The player who was steering is gone: the controls go back to the host.
@@ -557,6 +583,29 @@ void CoopSession::hostDropClient(ConnectionId connection, const std::string &rea
     }
     _chatPolicy.forget(client.clientId);
     const bool pazaakControllerLeft = _game._pazaakController == client.clientId && client.clientId != 0;
+    // Exchange hook _clients.erase(it);
+    if (hasLobbyRules() && client.welcomed && !client.replaced) {
+        auto slot=_rejoinTokens.find(client.rejoinToken);
+        if (slot!=_rejoinTokens.end() && slot->second.approved && slot->second.seatClient==client.clientId) {
+            slot->second.seatUntil=std::chrono::steady_clock::now()+kReconnectWindow;
+            info("Lobby reserved seat for client "+std::to_string(client.clientId));
+        }
+    }
+    if (_guestPaused && _pausedBy==client.name) {
+        _guestPaused=false;
+        if (_game.isPaused() && !_game._movie && _game.currentScreen()!=Game::Screen::Conversation) {
+            _game.setPaused(false);
+            _lastPaused=false;
+        }
+    }
+    _guestMenus.erase(client.clientId);
+    _votes.erase(client.clientId);
+    _lastBrowse.erase(client.clientId);
+    for (auto deal = _exchanges.begin(); deal != _exchanges.end();) {
+        auto &d = (deal++)->second;
+        if (d.sides[0].player == client.clientId || d.sides[1].player == client.clientId)
+            exchangeClose(d.token, ExchangePhase::Cancelled);
+    }
     _clients.erase(it);
     if (pazaakControllerLeft) {
         _game._pazaakController = 0;
@@ -577,17 +626,31 @@ void CoopSession::hostViolation(HostClient &client, const std::string &what) {
 
 void CoopSession::hostReject(HostClient &client, RejectReason reason, const std::string &detail) {
     Reject reject;
+    if (!client.welcomed) client.approval = HostClient::Approval::Declined;
+    if (reason==RejectReason::Kicked && hasLobbyRules()) {
+        if (auto slot=_rejoinTokens.find(client.rejoinToken); slot!=_rejoinTokens.end()) {
+            slot->second.seatClient=0;
+            slot->second.approved=false;
+        }
+    }
     reject.reason = reason;
     reject.detail = detail.substr(0, kMaxStringBytes);
     send(client.connection, encode(reject));
     warn(std::string("Co-op: rejecting client ") + std::to_string(client.clientId) + ": " + rejectReasonName(reason) +
          (detail.empty() ? "" : " (" + detail + ")"));
     auto connection = client.connection;
-    _transport->close(connection, rejectReasonName(reason));
+    // A close notification can arrive before the final reliable Reject.
+    const char *closeCode=rejectReasonName(reason);
+    if (reason==RejectReason::Declined && detail=="Seats reserved for reconnecting players") closeCode="lobby:reserved";
+    if (reason==RejectReason::Declined && detail=="Lobby closed to new players") closeCode="lobby:closed";
+    _transport->close(connection, closeCode);
     // The Disconnected event the transport queues removes the entry.
 }
 
 void CoopSession::hostHandleMessage(HostClient &client, const std::vector<uint8_t> &data) {
+    // close() queues a later disconnect. A rejected handshake cannot be
+    // replaced by a second hello already queued in the same transport poll.
+    if (!client.welcomed && client.approval == HostClient::Approval::Declined) return;
     auto type = peekType(data);
     if (!type || !isClientMessage(*type)) {
         hostViolation(client, "a message type a client may not send");
@@ -688,6 +751,44 @@ void CoopSession::hostHandleMessage(HostClient &client, const std::vector<uint8_
             break;
         }
         hostHandleChat(client, chat);
+        break;
+    }
+    // Exchange hook case MessageType::PingSend: {
+    case MessageType::MenuActivity: {
+        MenuActivity report;
+        if (!client.welcomed || !client.clientId || !decode(data, report)) {
+            hostViolation(client, "invalid menu activity");
+            return;
+        }
+        if (!client.replaced && report.generation == _generation && client.moduleGeneration == _generation)
+            _guestMenus[client.clientId] = report.menu;
+        break;
+    }
+    case MessageType::DialogueVote: {
+        DialogueVote vote;
+        if (!client.welcomed || !client.clientId || !decode(data, vote)) {
+            hostViolation(client, "invalid dialogue vote");
+            return;
+        }
+        hostVote(client, vote);
+        break;
+    }
+    case MessageType::AidRequest: {
+        AidRequest request;
+        if (!client.welcomed || !client.clientId || !decode(data, request)) {
+            hostViolation(client, "invalid field aid request");
+            return;
+        }
+        aidRequest(client.clientId, request.target);
+        break;
+    }
+    case MessageType::ExchangeRequest: {
+        ExchangeRequest request;
+        if (!client.welcomed || !client.clientId || !decode(data, request)) {
+            hostViolation(client, "invalid exchange request");
+            return;
+        }
+        exchangeRequest(client.clientId, request);
         break;
     }
     case MessageType::PingSend: {
@@ -798,7 +899,50 @@ void CoopSession::refreshMidnightLobby() {
 
 void CoopSession::refreshMidnightTask() {
     auto world = _game.module();
-    if (!isHost() || !world || world->name()!=kMidnightModule || !_generation) return;
+    if (!world || world->name()!=kMidnightModule || !world->area()) return;
+    auto find=[&](const char *name){return world->area()->getObjectByTag(name);};
+    auto updateTargets=[&](const std::string &t) {
+        if(t.size()<18) return;
+        auto enable=[&](const char *name,bool on){
+            if(auto prop=dyn_cast<Placeable>(find(name))) prop->setUsable(on);
+        };
+        bool warm=t[0]>='2', social=t[0]>='3' && t[0]!='4';
+        enable("ms_brief",false);
+        enable("ms_tune",t[0]=='0' && t[1]=='0' && t[14]!='2');
+        enable("ms_relay",t[0]=='0' && t[1]=='0' && t[14]=='2');
+        enable("ms_fuse",t[0]=='0' && t[2]=='0' && t[15]=='0');
+        enable("ms_heat",t[0]=='0' && t[2]=='0' && t[15]=='1');
+        enable("ms_beacon_a",t[0]=='1' && t[3]=='0');
+        enable("ms_beacon_b",t[0]=='1' && t[4]=='0');
+        enable("ms_dispatch",t[0]=='1' && t[3]=='1' && t[4]=='1');
+        enable("ms_coupling",t[0]=='2' && t[8]=='0');
+        enable("ms_socket",t[0]=='2' && t[8]=='1' && t[9]=='0');
+        enable("ms_greeting",t[0]=='3' || (t[0]=='2' && t.substr(5,5)=="11111"));
+        enable("ms_final",t[0]=='3' && t[10]=='1');
+        if(t.size()==24){
+            for(int j=0;j<3;++j) {
+                const char *tags[]={"ms_log","ms_map","ms_cargo"};
+                enable(tags[j],t[18+j]=='0' && t[0]!='4' && (j==0 || (j==1?t[0]>='1':warm)));
+            }
+            enable("ms_archive",social && t.substr(18,4)=="1110");
+            enable("ms_spares",social && t[22]=='0');
+            // The exterior digit carries the rescue step (0..3) and completed snow droid (4).
+            const int exterior = t[23] - '0';
+            enable("ms_watch",social && (exterior & 3)==0);
+            enable("ms_ice",social && (exterior & 3)==1);
+            enable("ms_drift",social && (exterior & 3)==3);
+            enable("ms_sculpt",social && !(exterior & 4));
+        }
+        enable("ms_schedule",t[0]=='3');
+        enable("ms_pack",t[16]=='2');
+        for(auto tag:{"ms_cup_a","ms_cup_b"}) enable(tag,t[16]=='3'||t[16]=='4');
+        enable("ms_bags",t[17]=='1');
+        enable("ms_tea_table",false);
+        for(auto tag:{"ms_bench_w","ms_bench_e","ms_music","ms_snap","ms_race","ms_present","ms_flight_case","ms_trim","ms_toast"})
+            enable(tag,social);
+    };
+    if (!isHost()) {updateTargets(_midnightTask);return;}
+    if (!_generation) return;
     // Fixed digits: chapter, repairs, beacons, messages, coupling, window,
     // dance round, prompt (0 off, 1 spin, 2 bow, 3 accepted, 4 get ready), score.
     std::string task;
@@ -813,6 +957,19 @@ void CoopSession::refreshMidnightTask() {
         digit(bench->getLocalNumber(7));
         digit(bench->getLocalNumber(3));
     } else task += "000";
+    auto tune=find("ms_tune"), fuse=find("ms_fuse"), nut=find("ms_nut"), mop=find("ms_clean");
+    digit(tune?tune->getLocalNumber(1):2);
+    digit(!fuse || fuse->getLocalBoolean(1));
+    digit(nut?nut->getLocalNumber(1):0);
+    digit(mop?mop->getLocalNumber(1):0);
+    // Three clues, resolved archive, parcel stage, exterior rescue stage.
+    for(int bit=10;bit<=13;++bit)digit(world->getLocalBoolean(bit));
+    auto parcels=find("ms_spares"), drift=find("ms_drift");
+    digit(parcels?parcels->getLocalNumber(1):0);
+    const int rescue = !drift?0:drift->getLocalBoolean(8)?3:drift->getLocalBoolean(7)?2:drift->getLocalBoolean(6)?1:0;
+    auto sculpt = find("ms_sculpt");
+    digit(rescue + (sculpt && sculpt->getLocalNumber(1)>=2 ? 4 : 0));
+    updateTargets(task);
     _midnightTask = task;
     std::string notice = "MSTASK:" + task;
     for (auto &[key,c] : _clients) {
@@ -935,6 +1092,10 @@ void CoopSession::hostHandleHello(HostClient &client, const Hello &hello) {
     std::string requestedName = sanitizeName(hello.playerName);
     auto token = hello.rejoinToken ? _rejoinTokens.find(hello.rejoinToken) : _rejoinTokens.end();
     bool owner = token != _rejoinTokens.end() && baseName(token->second.name) == requestedName;
+    if (_joinClosed && (!owner || !token->second.approved)) {
+        hostReject(client, RejectReason::Declined, "Lobby closed to new players");
+        return;
+    }
     if (owner) {
         std::vector<ConnectionId> stale;
         for (const auto &[connection, other] : _clients) {
@@ -954,6 +1115,10 @@ void CoopSession::hostHandleHello(HostClient &client, const Hello &hello) {
     int welcomed = static_cast<int>(std::count_if(_clients.begin(), _clients.end(), [](const auto &entry) {
         return entry.second.welcomed;
     }));
+    if (welcomed < _config.maxClients && welcomed + int(reservedSeats(owner ? hello.rejoinToken : 0).size()) >= _config.maxClients) {
+        hostReject(client, RejectReason::Declined, "Seats reserved for reconnecting players");
+        return;
+    }
     if (welcomed >= _config.maxClients) {
         hostReject(client, RejectReason::SessionFull, std::string(freeMode() ? "Free Mode" : "Story Mode") + " takes " +
                    std::to_string(_config.dedicated ? _config.maxClients : _config.maxClients + 1) + " players");
@@ -996,7 +1161,22 @@ void CoopSession::hostHandleHello(HostClient &client, const Hello &hello) {
         client.trusted = token->second.approved;
         client.approved = client.trusted;
     } else {
-        hostIssueRejoinToken(client);
+        // A direct-IP Story checkpoint may outlive this host process.
+        // Restore only the matching character key, never the old approval.
+        // Authenticated transports use their own persistent peer identity.
+        bool savedStoryGuest = !freeMode() && ownCharacters() && hello.rejoinToken &&
+            token == _rejoinTokens.end() && _transport->authenticatedPeer(client.connection).empty() &&
+            _loadedGuestCheckpoint.count("token:" + std::to_string(hello.rejoinToken)) &&
+            std::none_of(_guestOwners.begin(), _guestOwners.end(), [&](const auto &entry) {
+                return entry.second == hello.rejoinToken;
+            });
+        if (savedStoryGuest && _rejoinTokens.size() < kMaxRejoinTokens) {
+            client.rejoinToken = hello.rejoinToken;
+            _rejoinTokens.emplace(client.rejoinToken, RejoinToken {client.name, false});
+            _rejoinTokenOrder.push_back(client.rejoinToken);
+        } else {
+            hostIssueRejoinToken(client);
+        }
     }
     Welcome welcome;
     welcome.clientId = client.clientId;
@@ -1004,8 +1184,13 @@ void CoopSession::hostHandleHello(HostClient &client, const Hello &hello) {
     welcome.tickRate = static_cast<uint16_t>(_game.tickRate());
     welcome.mode = _config.mode;
     if (_config.midnightSignal) welcome.mode += kMidnightModeSuffix;
+    if (auto slot=_rejoinTokens.find(client.rejoinToken); slot!=_rejoinTokens.end()) {
+        slot->second.seatClient=client.clientId;
+        slot->second.seatUntil={};
+    }
     welcome.rejoinToken = client.rejoinToken;
     send(client.connection, encode(welcome));
+    sendLobbyRules(client);
     if (!freeMode() && ownCharacters()) {
         auto saved = _loadedGuestCheckpoint.find(guestCheckpointKey(client));
         auto live = _guests.find(client.name);
@@ -1064,11 +1249,15 @@ void CoopSession::hostSendModuleInfo(HostClient &client) {
     // A new module visit starts from nothing: the first snapshot is full.
     client.history.clear();
     client.ackedTick = 0;
+    client.sentRoomLoops.clear();
     client.lastSnapshotAttempt = {};
     client.firstDeltaPending = true;
     info("Co-op: client " + std::to_string(client.clientId) + " -> module " + message.module + " (generation " +
          std::to_string(_generation) + ")");
 }
+
+#include "coopactivity.inc"
+#include "coopvote.inc"
 
 void CoopSession::hostDetectModuleChange() {
     auto module = _game.module();
@@ -1081,6 +1270,10 @@ void CoopSession::hostDetectModuleChange() {
         return;
     }
     ++_generation;
+    _guestMenus.clear();
+    _activityPeers.clear();
+    _fallenGuestKeys.clear();
+    _pingBoard.clear();
     _moduleChangedAt = std::chrono::steady_clock::now();
     _heldConversation = HeldConversation(); // its owner stayed in the old module
     if (_hostDefeated) {
@@ -1275,7 +1468,7 @@ void CoopSession::hostUpdateSlots() {
     auto &party = _game.party();
     // A story-controlled companion (T3 on Peragus) belongs to the host until
     // SwitchPlayerCharacter restores the canonical PC. Do not offer it to a guest.
-    if (!freeMode() && party.controlledNpc() != kNpcPlayer) {
+    if (!freeMode() && coopStorySpectates(_game)) {
         for (auto &[connection, client] : _clients) {
             if (!client.welcomed) continue;
             if (client.slot.status == SlotStatus::Assigned && party.player() &&
@@ -1625,6 +1818,15 @@ std::string CoopSession::failureMessage() const {
         case RejectReason::SessionFull:
             return "The host's game is full.";
         case RejectReason::Declined:
+            if (_reject.detail=="Lobby closed to new players") {
+                const auto *language=std::getenv("FORCEBOND_GAME_LANGUAGE");
+                return language && std::string(language)=="ru" ? u8"Вход новых игроков закрыт." : "This lobby is closed to new players.";
+            }
+            if (_reject.detail=="Seats reserved for reconnecting players") {
+                const auto *language=std::getenv("FORCEBOND_GAME_LANGUAGE");
+                return language && std::string(language)=="ru" ? u8"Места временно заняты. Повторите вход через 90 секунд." :
+                    "Seats are reserved for returning players. Try again in 90 seconds.";
+            }
             return "The host declined your request to join.";
         case RejectReason::Kicked:
             return "The host removed you from the game.";
@@ -1787,6 +1989,8 @@ void CoopSession::beforeTick() {
                     // is the host's until the host hands it over; one that
                     // only shows information is open to anyone.
                     if (reason == CommandReject::None && targets.use == CoopUse::Placeable && targets.story && targets.target &&
+                        !(_config.midnightSignal && _game.module() && _game.module()->name()==kMidnightModule &&
+                          targets.target->tag().rfind("ms_",0)==0) &&
                         !client.handedOver.count(targets.target->id())) {
                         reason = CommandReject::NotHandedOver;
                         hostPromptHandOver(client, *targets.target);
@@ -2030,6 +2234,23 @@ WorldState CoopSession::hostCaptureWorld() const {
     }
     world.cameraType = static_cast<uint8_t>(_game._cameraType);
     bool personal = coopPersonalConversation(_game);
+    // Replica entries omit scripts and node fades. Sample both host layers
+    // instead of starting a second timer (late joins and skipped replies).
+    if (!personal && _game._screen == Game::Screen::Conversation && _game._dialogFade.opacity() > 0.0f) {
+        const float top = world.fadeOpacity;
+        const float lower = std::clamp(_game._dialogFade.opacity(), 0.0f, 1.0f);
+        const float combined = top + (1.0f - top) * lower;
+        // renderFade draws colour then black at the same alpha per layer.
+        // Match their composite transmission and premultiplied colour.
+        const float weight = combined * (1.0f - combined);
+        glm::vec3 tint(0.0f);
+        if (weight > 0.00001f) {
+            tint = (color * (top * (1.0f - top)) +
+                    _game._dialogFade.color() * (lower * (1.0f - lower) * (1.0f - top) * (1.0f - top))) / weight;
+        }
+        world.fadeOpacity = combined;
+        world.fadeColor = {tint.x, tint.y, tint.z};
+    }
     if (personal) {
         // A workbench's own talk stays on the host's screen: the others play on.
         world.screen = static_cast<uint8_t>(Game::Screen::InGame);
@@ -2071,7 +2292,7 @@ WorldState CoopSession::hostCaptureWorld() const {
     if (auto leader = _game.party().getLeader()) {
         world.leader = leader->id();
     }
-    world.watchHost = !freeMode() && _game.party().controlledNpc() != kNpcPlayer;
+    world.watchHost = !freeMode() && coopStorySpectates(_game);
     world.partyAIStyle = static_cast<uint8_t>(std::clamp(_game.party().aiStyle(), 0, 2));
     if (_game._screen == Game::Screen::PazaakBoard && _game.pazaakSession()) {
         auto view = _game.pazaakSession()->boardProjection();
@@ -2152,6 +2373,10 @@ void CoopSession::afterTick() {
     if (!isHost()) {
         return;
     }
+    // Exchange hook hostDetectModuleChange();
+    voteTick();
+    aidTick();
+    exchangeTick();
     hostDetectModuleChange();
     hostUpdateSlots();
     if (ownCharacters()) {
@@ -2237,6 +2462,19 @@ void CoopSession::hostSendSnapshot(HostClient &client, const std::map<uint32_t, 
     uint32_t tick = static_cast<uint32_t>(_game.tickCount());
     if (tick == 0 || (!client.history.empty() && client.history.back().tick >= tick)) {
         return; // this tick went out already
+    }
+    // A snapshot ACK proves the guest has instantiated this area's room models.
+    // Send each script restart only once, including the current phase on join.
+    if (client.ackedTick && _game.module() && _game.module()->area()) {
+        const auto &area = *_game.module()->area();
+        for (const auto &[name, loop] : area.roomLoops()) {
+            auto &sent = client.sentRoomLoops[name];
+            if (sent == loop.revision) continue;
+            const auto ms = static_cast<uint32_t>(std::clamp(area.roomLoopPhase(name), 0.0f, 86400.0f) * 1000);
+            hostNotice(client, NoticeKind::RoomLoop, std::to_string(client.moduleGeneration) + " " +
+                       std::to_string(loop.animation) + " " + std::to_string(ms) + " " + name);
+            sent = loop.revision;
+        }
     }
     const HostClient::Sent *latest = client.history.empty() ? nullptr : &client.history.back();
 
@@ -2454,6 +2692,15 @@ void CoopSession::clientHandleMessage(const std::vector<uint8_t> &data) {
         warn("Co-op: the host sent an invalid message");
         return;
     }
+    // Reject queued payloads after a failed welcome. A client must never load
+    // a foreign module, character or inventory before the handshake completes.
+    if (_clientState == ClientState::Rejected) return;
+    if (*type == MessageType::Welcome && _clientState != ClientState::Handshaking) return;
+    if (_clientState != ClientState::Joined && *type != MessageType::Welcome &&
+        *type != MessageType::Reject && *type != MessageType::Bye) {
+        if (*type == MessageType::Snapshot) ++_snapshotsDropped;
+        return;
+    }
     bool ok = true;
     switch (*type) {
     case MessageType::Welcome:
@@ -2461,10 +2708,18 @@ void CoopSession::clientHandleMessage(const std::vector<uint8_t> &data) {
         if (ok) {
             const auto suffix = _welcome.mode.find(kMidnightModeSuffix);
             const bool midnightSignal = suffix != std::string::npos;
-            if (_everJoined && midnightSignal != _config.midnightSignal) {
+            // Only a campaign or its built-in event may enter this build. Check
+            // the complete mode before adopting a profile or persisting a token.
+            const auto mode = _welcome.mode.substr(0, suffix);
+            if ((mode != "story" && mode != "free") ||
+                (!_config.mode.empty() && mode != _config.mode) ||
+                (midnightSignal && _welcome.mode.substr(suffix) != kMidnightModeSuffix) ||
+                (_everJoined && midnightSignal != _config.midnightSignal)) {
+                _reconnecting = false;
                 _reject.reason = RejectReason::ModeMismatch;
                 _reject.detail = "This is a different campaign";
                 _clientState = ClientState::Rejected;
+                _transport->close(_hostConnection, "campaign mismatch");
                 break;
             }
             // A rejoining player may have missed the host's start notice.
@@ -2512,6 +2767,7 @@ void CoopSession::clientHandleMessage(const std::vector<uint8_t> &data) {
         ok = decode(data, _reject);
         if (ok) {
             _clientState = ClientState::Rejected;
+            _reconnecting = false;
             _rejoinToken = 0;
             forgetRejoinToken(_config.rejoinStore, _config.sessionKey, _config.playerName);
             warn(std::string("Co-op: the host rejected the join: ") + rejectReasonName(_reject.reason) + " " + _reject.detail);
@@ -2612,6 +2868,10 @@ void CoopSession::clientHandleMessage(const std::vector<uint8_t> &data) {
             _rejoinToken = 0;
             forgetRejoinToken(_config.rejoinStore, _config.sessionKey, _config.playerName);
             info("Co-op: the host ended the session: " + bye.reason);
+            if (bye.reason == "campaign complete") {
+                _lostShown = true; // normal ending, no connection-lost popup
+                _game.requestEndGame();
+            }
             // An explicit Bye is final. Do not wait for transport timeout.
             clientHandleDisconnect(bye.reason);
         }
@@ -2621,7 +2881,7 @@ void CoopSession::clientHandleMessage(const std::vector<uint8_t> &data) {
         Notice notice;
         ok = decode(data, notice);
         if (ok) {
-            clientHandleNotice(notice);
+            if (notice.kind==NoticeKind::Info && notice.text.compare(0,5,"FBR1:")==0) receiveLobbyRules(notice.text); else clientHandleNotice(notice);
         }
         break;
     }
@@ -2663,6 +2923,40 @@ void CoopSession::clientHandleMessage(const std::vector<uint8_t> &data) {
         if (ok) {
             chatReceived(chat);
         }
+        break;
+    }
+    // Exchange hook case MessageType::PingMarker: {
+    case MessageType::PartyJournal: {
+        PartyJournal board;
+        ok = decode(data, board);
+        if (ok && board.generation == _module.generation && !_config.midnightSignal && !_config.dedicated) {
+            _partyJournal = std::move(board);
+            ++_journalRevision;
+        }
+        break;
+    }
+    case MessageType::PartyActivity: {
+        PartyActivity board;
+        ok = decode(data, board);
+        if (ok && board.generation == _module.generation) _partyActivity = std::move(board);
+        break;
+    }
+    case MessageType::VotePrompt: {
+        VotePrompt prompt;
+        ok = decode(data, prompt);
+        if (ok) _votePrompt = prompt;
+        break;
+    }
+    case MessageType::AidState: {
+        AidState state;
+        ok = decode(data, state);
+        if (ok) aidReceive(state);
+        break;
+    }
+    case MessageType::ExchangeView: {
+        ExchangeView view;
+        ok = decode(data, view);
+        if (ok) exchangeReceive(view);
         break;
     }
     case MessageType::PingMarker: {
@@ -2796,6 +3090,14 @@ void CoopSession::clientEnterModule() {
         }
     }
     _ids.clear();
+    _pingBoard.clear();
+    // Exchange hook _replicas.clear();
+    _partyActivity = {};
+    _sentMenu = {};
+    _votePrompt = {};
+    _aidProgress.clear();
+    _aidNoticeUntil = 0;
+    _exchange = {};
     _replicas.clear();
     _clientViewing = 0;
     _clientItems.clear();
@@ -3005,6 +3307,22 @@ void CoopSession::clientTick(float dt) {
                 advance = 0;
             }
             _playTick = std::min(_playTick + static_cast<uint32_t>(advance), newest);
+        }
+        // Cut on the first available frame of the next shared dialogue shot.
+        // Keep camera, actors and fade together and never jump past a second
+        // pending entry. Normal movement still uses the adaptive jitter buffer.
+        if (_applied) {
+            const auto &prev = _applied->world.conversation;
+            for (const auto &[tick, frame] : _buffer) {
+                const auto &next = frame->world.conversation;
+                if ((prev.active && prev.kind == 0) || (next.active && next.kind == 0)) {
+                    if (prev.active != next.active || prev.kind != next.kind ||
+                        prev.dialog != next.dialog || prev.entry != next.entry || prev.owner != next.owner) {
+                        _playTick = tick;
+                        break;
+                    }
+                }
+            }
         }
         auto due = _buffer.upper_bound(_playTick);
         if (due != _buffer.begin()) {
@@ -3681,6 +3999,13 @@ void CoopSession::present(float alpha, float frameSeconds) {
         const bool partyActor = (replica.state.flags & (kFlagPartyMember | kFlagPlayer)) != 0 ||
             _game.party().isMember(*object);
         object->setVisible((replica.state.flags & kFlagVisible) != 0 && !(minigame && partyActor));
+        // Visibility can already be true when a cinematic left the local model disabled.
+        if (own && _config.midnightSignal && screen==Game::Screen::InGame &&
+            !replica.state.dead && object->visible() && object->sceneNode() &&
+            !object->sceneNode()->isEnabled() && _game.module() && _game.module()->name()==kMidnightModule) {
+            object->sceneNode()->setEnabled(true);
+            info("Midnight Signal: restored local crew model");
+        }
         if (own && !replica.state.dead) {
             // The short look-ahead while the keys are held: drawn only, the
             // creature itself stands where the host put it.
@@ -3733,6 +4058,13 @@ bool CoopSession::interceptClick(const std::shared_ptr<Object> &object) {
         auto actor = std::dynamic_pointer_cast<Creature>(localObjectForHost(controlled));
         bool hostile = actor && !creature->isDead() && _game._services.game.reputes.getIsEnemy(*actor, *creature);
         command.type = hostile ? CommandType::Attack : CommandType::UseObject;
+        break;
+    }
+    case ObjectType::Trigger: {
+        const auto &trap = static_cast<const Trigger &>(*object);
+        if (!trap.isTrap() || !trap.isTrapDetectedByParty() || !trap.trapFields().disarmable) return true;
+        command.type = CommandType::DisarmTrap;
+        command.param = 0;
         break;
     }
     case ObjectType::Door:

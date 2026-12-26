@@ -50,8 +50,8 @@ TEST(PronouncingDictionary, should_load_russian_phonemes_from_stream) {
     auto bytes = ByteBuffer();
     auto ostream = MemoryOutputStream(bytes);
     auto writer = TextWriter(ostream);
-    writer.writeLine(u8"привет p rj i0 vj e1 t");
-    writer.writeLine(u8"мир mj i1 r");
+    writer.writeLine(u8"\u043f\u0440\u0438\u0432\u0435\u0442 p rj i0 vj e1 t");
+    writer.writeLine(u8"\u043c\u0438\u0440 mj i1 r");
     auto istream = MemoryInputStream(bytes);
     auto dict = PronouncingDictionary();
 
@@ -59,7 +59,7 @@ TEST(PronouncingDictionary, should_load_russian_phonemes_from_stream) {
     dict.load(istream);
 
     // then
-    auto phonemes = dict.phonemes(u8"привет");
+    auto phonemes = dict.phonemes(u8"\u043f\u0440\u0438\u0432\u0435\u0442");
     EXPECT_EQ(phonemes, (std::vector<std::string> {"p", "rj", "i0", "vj", "e1", "t"}));
 }
 

@@ -16,6 +16,7 @@
  */
 
 #pragma once
+#include "reone/game/itembrowser.h"
 
 #include "../gui.h"
 
@@ -67,6 +68,8 @@ public:
     StoreSession::Result accept();
 
 private:
+    friend class Game;
+    ItemBrowser _browser;
     struct Controls {
         std::shared_ptr<gui::Button> BTN_Accept;
         std::shared_ptr<gui::Button> BTN_Cancel;

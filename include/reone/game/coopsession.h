@@ -204,7 +204,15 @@ public:
     void clientTick(float dt);
     /** Client, per frame: interpolate replicated transforms. */
     void present(float alpha, float frameSeconds);
+    const net::PartyJournal &partyJournal() const { return _partyJournal; }
+    uint64_t journalRevision() const { return _journalRevision; }
+    void toggleObjective(const std::string &plotId);
     int hostPingMs() const;
+    bool waitingForHostData() const {
+        return isClient() && _clientState == ClientState::Joined && _moduleLoaded &&
+               _lastHostMessage != std::chrono::steady_clock::time_point{} &&
+               std::chrono::steady_clock::now() - _lastHostMessage >= std::chrono::seconds(3);
+    }
     /** Both: the area's GIT objects exist and no script has run yet. */
     void onModuleStructureLoaded();
     /** Client: a world click turns into a command. True when consumed. */
@@ -303,9 +311,22 @@ public:
 
     // Dedicated host (coopdedicated.cpp)
 
+    bool hasLobbyRules() const { return !_config.midnightSignal && !_config.dedicated && (isHost() || _rulesKnown); }
+    int lobbyCapacity() const { return _config.maxClients+1; }
+    bool lobbyScaling() const { return _config.enemyScaling>0; }
+    bool lobbyHostExits() const { return _config.hostOnlyTransitions; }
+    bool lobbyGuestPause() const { return _guestPause && !_config.noPause; }
+    bool lobbyClosed() const { return _joinClosed; }
+    bool lobbyVoting() const { return _replyVoting; }
+    void changeLobbyRule(int index);
+    bool saveLobbyRules();
     bool dedicated() const { return _config.dedicated; }
     /** Host: remove a player (the admin interface). False when no such client. */
     bool kick(uint32_t clientId);
+    struct ReservedSeat { uint32_t clientId; std::string name; int seconds; };
+    std::vector<ReservedSeat> reservedSeats(uint64_t exceptToken=0) const;
+    bool releaseSeat(uint32_t clientId);
+    int lobbyPing(uint32_t clientId) const;
     /** Host, dedicated: the client who makes story choices (see StoryDriverTracker); 0 for none. */
     uint32_t storyDriver() const { return _storyDrivers.driver(); }
     /** A sentence for the player: bad code, version mismatch, files mismatch naming the file, host full, timed out... */
@@ -349,7 +370,7 @@ public:
     /** Say a line to everyone, or to the team (Free Mode). The host's own line and a client's request. False: not connected or nothing to send. */
     bool chatSay(const std::string &text, net::ChatChannel channel = net::ChatChannel::All);
     /** Mark a point, or an object (a local object id on a client; the host then uses the object's own position), for everyone to see. */
-    bool pingAt(const glm::vec3 &point, uint32_t objectId = 0);
+    bool pingAt(const glm::vec3 &point, uint32_t objectId = 0, net::PingKind kind = net::PingKind::Point);
     /** Host: stop or allow a player (by name) to chat and ping. */
     bool chatMute(const std::string &name, bool muted);
     ChatLog &chatLog() { return _chatLog; }
@@ -357,6 +378,74 @@ public:
     CoopChatPolicy &chatPolicy() { return _chatPolicy; }
     /** Seconds on the clock the chat log and ping board run on. */
     double chatNow() const;
+    struct ExchangePanel {
+        net::ExchangeView view;
+        std::vector<net::ExchangeRow> catalog;
+        std::map<uint32_t,int> categories;
+        std::string query;
+        bool searching {};
+        int category {}, order {};
+        void filterRows();
+        int cursor {0};
+        int firstRow {0};
+        int hover {-1}, pressed {-1};
+        int dragRow {-1};
+        float pressX {}, pressY {}, dragX {}, dragY {};
+        bool dragging {};
+        void stopDrag() { dragRow = -1; dragging = false; }
+        bool overDrop() const { return dragX >= 15 && dragX < 283 && dragY >= 12 && dragY < 58; }
+        bool creditPad {false};
+        uint32_t previousCredits {0};
+        int receipt {-1};
+        int inspecting {-1};
+        int detailPage {0};
+        bool comparing {false};
+        uint32_t editingStack {0};
+        int draftCount {-1}; // Blank is distinct from zero (remove from offer).
+        bool stackLimit() const {
+            if (selected.size() < 3 || cursor < 0 || size_t(cursor) >= view.rows.size()) return false;
+            for (auto pick : selected) if (pick.id == view.rows[cursor].id) return false;
+            return true;
+        }
+        std::vector<net::ExchangePick> selected;
+        uint32_t credits {0};
+        static constexpr uint32_t walletLimit = 10000000;
+        uint32_t outgoing() const { return view.locked ? view.mine : credits; }
+        int64_t projected() const { return int64_t(view.wallet) - outgoing() + view.theirs; }
+        bool overBudget() const { return outgoing() > view.wallet || outgoing() > walletLimit; }
+        bool invalidBalance() const { return overBudget() || projected() > walletLimit; }
+        bool visible {false}, pending {false};
+        double until {0};
+        bool invited(double now) const {
+            return !visible && !pending && view.token && view.phase == net::ExchangePhase::Edit && until > now;
+        }
+    };
+    const ExchangePanel &exchangePanel() const { return _exchange; }
+    const std::deque<net::ExchangeView> &exchangeHistory() const { return _exchangeHistory; }
+    enum class ExchangeKey { Inspect, History, Open, Up, Down, Less, More, Toggle, Submit, Cancel, Player, Stack, Count, Preview, Digit, Credits, Confirm, Search, ResetFilters, Category, Sort };
+    struct ExchangeButton {
+        ExchangeKey action;
+        int index;
+        int x, y, width, height; // left edge and vertical centre, in HUD coordinates
+        std::string label;
+        int id() const { return 10000 * int(action) + index + 1; }
+    };
+    enum class ExchangeMouse { Move, Press, Release, Back, ScrollUp, ScrollDown };
+    std::vector<ExchangeButton> exchangeButtons(bool ru) const;
+    void exchangeMouse(ExchangeMouse action, float x, float y);
+    void exchangeKey(ExchangeKey key);
+    void exchangeDigit(int digit);
+    void exchangeSearch(std::string text, bool backspace=false);
+    static constexpr float kAidRange = 2.8f;
+    void aidKey();
+    struct AidMarker {
+        std::shared_ptr<Object> target;
+        float distance {};
+        int percent {-1};
+        bool own {}, nearest {}, helping {};
+    };
+    std::vector<AidMarker> aidMarkers() const;
+    std::optional<net::AidResult> aidNotice() const;
 
     /** Host: hand a story terminal or console to a player, or take it back ("Hand over terminal"). */
     bool handOver(uint32_t clientId, uint32_t objectId, bool on);
@@ -417,6 +506,7 @@ public:
     bool clientLevelUp(const CreatureAttributes &before, const CreatureAttributes &after, int clazz);
     /** Client: the host id of a local copy of a shared inventory item, 0 for none. */
     uint32_t clientHostItemId(uint32_t localItemId) const;
+    std::shared_ptr<Item> storyItem(const std::string &resref, int32_t nameRef, std::optional<uint32_t> cost, int model);
 
     // Free Mode (coopfree.cpp)
 
@@ -435,6 +525,7 @@ public:
     /** Host: the creature a handed-over terminal session speaks as (GetPCSpeaker), 0 for the host's own. */
     uint32_t pcSpeaker() const { return _pcSpeaker; }
     /** Client: a reply row in the host's terminal session this player operates. True when co-op handled it. */
+    net::Activity activityFor(uint32_t localId) const;
     bool clientPickReply(int row);
     /** Harness: show the prompts (Accept / Decline, store) in a headless run, for screenshots. */
     void setForcePrompts(bool force) { _forcePrompts = force; }
@@ -467,6 +558,8 @@ public:
     /** Client: a guest character is needed and none is loaded yet. */
     bool clientNeedsGuest() const { return isClient() && ownCharacters() && !_guestSent; }
     /** Client: the store screen's buttons for a guest's store. True when co-op handled them. */
+    bool hostRouteStoryStore(uint32_t storeId, uint32_t customerId);
+    std::optional<int> clientStorePrice(uint32_t localItemId, bool buying) const;
     bool clientStoreBuy(uint32_t localItemId);
     bool clientStoreSell(uint32_t localItemId);
     bool clientStoreClosed();
@@ -556,6 +649,8 @@ public:
 
     /** Answer the running ready check (host or client). False when none runs. */
     bool answerReady(bool ready);
+    bool travelCheckActive() const { return isHost() && hasLobbyRules() && _ready.active(); }
+    std::vector<std::pair<std::string,std::string>> travelRows(bool ru) const;
     /** Host: move the party now. */
     bool forceTransition();
     /** Client: a session request (Ready, Pause, TakeItem, CloseContainer, PickSlot). */
@@ -610,6 +705,7 @@ private:
         std::chrono::steady_clock::time_point lastSnapshotAttempt;
         uint64_t snapshotsDeferred {0};
         bool firstDeltaPending {true};
+        std::map<std::string, uint64_t> sentRoomLoops;
         std::optional<std::string> sentMovieName; // reliable presentation, including late joins
         uint64_t acks {0};
         uint64_t resends {0};
@@ -757,6 +853,8 @@ private:
     struct RejoinToken {
         std::string name;
         bool approved {false};
+        uint32_t seatClient {0};
+        std::chrono::steady_clock::time_point seatUntil {};
     };
     std::map<uint64_t, RejoinToken> _rejoinTokens;
     /** The order tokens were issued in, oldest first, for evicting when the table is full. */
@@ -786,6 +884,14 @@ private:
     std::string _pausedBy;
     bool _lastPaused {false};
     bool _shownPause {false};
+    bool _replyVoting {true};
+    bool _rulesKnown {false};
+    bool _guestPause {false};
+    bool _joinClosed {false};
+    bool _guestPaused {false};
+    void loadLobbyRules();
+    void receiveLobbyRules(const std::string &text);
+    void sendLobbyRules(HostClient &client);
     std::string _shownPausedBy;
     CoopPauseCooldown _pauseCooldown;
     // Enemy scaling: creature id -> base hit points before scaling, and the factor applied
@@ -1127,7 +1233,7 @@ private:
     void hostHandleChat(HostClient &client, const net::ChatSend &chat);
     void hostHandlePing(HostClient &client, const net::PingSend &ping);
     void hostRelayChat(uint32_t sender, const std::string &name, net::ChatChannel channel, const std::string &text);
-    void hostRelayPing(uint32_t sender, const std::string &name, const glm::vec3 &point, uint32_t objectId);
+    void hostRelayPing(uint32_t sender, const std::string &name, const glm::vec3 &point, uint32_t objectId, net::PingKind kind);
     void chatReceived(const net::ChatMessage &message);
     void pingReceived(const net::PingMarker &marker);
     // Free Mode (coopfree.cpp)
@@ -1256,6 +1362,73 @@ private:
     void clientShowPause();
     void clientCloseContainerScreen(bool silent);
     void showNotice(net::NoticeKind kind, const std::string &text);
+
+    // Per-session, never serialized into campaign or character data.
+    ExchangePanel _exchange;
+    std::deque<net::ExchangeView> _exchangeHistory;
+    struct ExchangeSide {
+        uint32_t player {}, actor {}, credits {};
+        bool locked {}, accepted {};
+        std::vector<net::ExchangeRow> stacks;
+        std::vector<uint16_t> originalSizes;
+    };
+    struct Exchange {
+        uint32_t token {}, generation {};
+        double expires {};
+        ExchangeSide sides[2];
+    };
+    std::map<uint32_t, Exchange> _exchanges;
+    std::map<uint32_t, double> _lastBrowse;
+    uint32_t _exchangeSerial {};
+    HostClient *exchangeClient(uint32_t id);
+    std::shared_ptr<Creature> exchangeActor(uint32_t id);
+    bool exchangeValid(const Exchange &deal);
+    bool exchangeCommit(const Exchange &deal);
+    void exchangeReceive(const net::ExchangeView &view);
+    void exchangeSend(uint32_t id, const net::ExchangeView &view);
+    void exchangePublish(const Exchange &deal, bool completed = false);
+    void exchangeClose(uint32_t token, net::ExchangePhase phase);
+    void exchangeRequest(uint32_t id, const net::ExchangeRequest &request);
+    void exchangeTick();
+
+    struct AidAttempt {
+        net::AidState state;
+        uint32_t generation {}, owner {}, item {};
+        glm::vec3 origin {};
+        int hp {}, restore {};
+        uint64_t damageTick {};
+        float elapsed {};
+    };
+    // A round belongs to one displayed list, even when a later list uses the same rows.
+    net::VotePrompt _votePrompt;
+    net::MenuActivity _sentMenu;
+    net::PartyActivity _partyActivity;
+    std::map<uint32_t, net::Activity> _guestMenus;
+    std::set<uint32_t> _activityPeers;
+    net::Activity localMenuActivity() const;
+    void updatePartyActivity();
+    uint32_t _voteSerial {};
+    std::map<uint32_t, uint8_t> _votes;
+    uint32_t voteFingerprint();
+    void voteTick();
+    void hostVote(HostClient &client, const net::DialogueVote &vote);
+    std::map<uint32_t, AidAttempt> _aidAttempts; // host, keyed by connection's player ID
+    std::map<uint32_t, net::AidState> _aidProgress;
+    std::set<std::string> _fallenGuestKeys; // current module only, not a save format change
+    double _aidNoticeUntil {};
+    net::AidResult _aidResult {};
+    std::shared_ptr<Creature> aidActor(uint32_t player);
+    bool aidAllowed(const Creature &helper, const Creature &target);
+    void aidRequest(uint32_t player, uint32_t target);
+    void aidTick();
+    void aidPublish(net::AidState state);
+    void aidReceive(const net::AidState &state);
+    std::chrono::steady_clock::time_point _lastHostMessage {};
+    net::PartyJournal _partyJournal;
+    uint64_t _journalRevision {};
+    double _nextJournalCheck {};
+    std::vector<uint8_t> _lastJournalBytes;
+    void syncJournal(const std::set<uint32_t> &peers);
 };
 
 /**

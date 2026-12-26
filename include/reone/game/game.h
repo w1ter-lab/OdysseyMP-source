@@ -183,6 +183,7 @@ int loadScreenHint(const resource::TwoDA &hints, int row);
 /** A tutorial string with its key-binding tokens ("<ActionLeft>") replaced by this engine's keys. */
 std::string tutorialKeyText(std::string text);
 
+struct ItemBrowser;
 class Game : boost::noncopyable {
 public:
     enum class Screen {
@@ -302,6 +303,8 @@ public:
     /** Shepard cameos (cameo.h). */
     CameoDirector &cameos() { return _cameos; }
     /** The co-op chat line the player types into, for the HUD to draw. */
+    ItemBrowser *itemBrowser() const;
+    bool itemSearchActive() const;
     const CoopChatInput &chatInput() const { return _chatInput; }
 
     /**
@@ -315,6 +318,7 @@ public:
     bool startCoopHost(std::string &error, const std::string &mode = std::string());
     bool startCoopJoin(const std::string &codeOrAddress, std::string &error);
     bool midnightSignalAvailable() const;
+    bool midnightCue(uint32_t source, uint32_t user, int ref);
     bool hostingMidnightSignal() const { return _hostingMidnightSignal; }
     bool midnightWaiting() const { return _midnightWaiting; }
     void openMidnightSignalMenu();
@@ -574,6 +578,7 @@ public:
     /** Time passes for the pad: held menu directions repeat. */
     void updatePad(float dt);
     /** Push the settings into the running options, then save them. */
+    graphics::GraphicsOptions graphicsForSettings(const UserSettings &settings) const;
     void applyUserSettings(bool save = true);
     /** Pick and cycle radius, metres from the camera (design note p1_ui, "Selection radius"). */
     float selectionRadius() const { return _selectionRadius; }
@@ -797,6 +802,10 @@ public:
     /** True while a conversation owns the screen, i.e. a dialogue is running. */
     bool isConversationActive() const {
         return _screen == Screen::Conversation;
+    }
+
+    int activeConversationEntry() const {
+        return isConversationActive() && _conversation ? _conversation->currentEntryIndex() : -1;
     }
 
     /** The object whose conversation owns the screen now, or null (none running, or its owner is gone). */
@@ -1624,7 +1633,8 @@ private:
     /** Co-op: the event went to the chat line (open, typing, sent or cancelled). */
     bool handleChatInput(const input::Event &event);
     /** Co-op: ping the object under the cursor, else the ground point under it. */
-    bool pingAtCursor();
+    bool beginPing(bool mouse);
+    bool finishPing(bool mouse);
     /** Escape: close the screen, or open the game menu. */
     bool handleEscape();
 

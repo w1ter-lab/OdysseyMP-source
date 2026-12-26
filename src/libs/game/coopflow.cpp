@@ -62,6 +62,32 @@ void CoopReadyCheck::removePlayer(uint32_t key) {
                    _players.end());
 }
 
+void CoopReadyCheck::participantDisconnected(uint32_t key) {
+    // A disconnected voter must not turn a pending trip into unanimous consent.
+    if (!_active || !key || !find(key)) return;
+    removePlayer(key);
+    _active = false;
+    _lastState = net::ReadyState::Cancelled;
+}
+
+// Campaign travel: do not pull a player out of an interaction or outvote a refusal.
+CoopReadyCheck::Outcome CoopReadyCheck::evaluateGroup(float now) {
+    if (_active && !_forced) {
+        bool busy=false, declined=false;
+        for (const auto &player:_players) {
+            busy |= player.busy;
+            declined |= player.answer==net::ReadyAnswer::NotReady;
+        }
+        if (declined || (busy && now>=_deadline)) {
+            _active=false;
+            _lastState=net::ReadyState::Cancelled;
+            return Outcome::Cancelled;
+        }
+        if (busy) return Outcome::Pending;
+    }
+    return evaluate(now);
+}
+
 CoopReadyCheck::Outcome CoopReadyCheck::evaluate(float now) {
     if (!_active) {
         return Outcome::Pending;

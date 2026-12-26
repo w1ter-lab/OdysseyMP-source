@@ -6,6 +6,8 @@
 // the K1 and K2 layouts share it and it adds nothing to the party table.
 
 #include "reone/game/gui/hud.h"
+#include "reone/game/achievements.h"
+#include "reone/gui/control/label.h"
 
 #include "reone/game/coopsession.h"
 #include "reone/game/game.h"
@@ -75,11 +77,7 @@ bool HUD::coopOverlaysShown() const {
 }
 
 input::KeyCode HUD::rosterKey() const {
-    using input::KeyCode;
-    for (auto key : {KeyCode::F3, KeyCode::F2, KeyCode::F11}) {
-        if (!_game.keymap().actionFor(key)) return key;
-    }
-    return KeyCode::Unknown;
+    return _game.keymap().keyFor(KeyAction::CoopRoster);
 }
 
 void HUD::cancelRosterPress() {
@@ -150,6 +148,41 @@ void HUD::renderCoopNameTags() {
         }
     }
     _services.graphics.context.withBlendMode(BlendMode::Normal, [&]() {
+        const auto &objective = coop->partyJournal().pinned;
+        if (_game.isTSL() && coop->hasLobbyRules() && !objective.empty()) {
+            auto name = _game.journal().getQuestName(objective);
+            if (name.empty()) name = objective;
+            const auto label = "[*] " + name;
+            const float size = std::min(1.35f * scale, options.width * .30f / std::max(1.f, float(font.measure(label, 1.f))));
+            const float width = font.measure(label, size) + 20 * scale;
+            const float x = options.width - width - 10 * scale;
+            const float y = options.height * .11f;
+            fillRect(_services, {x,y}, {width,24*scale}, {.02f,.07f,.08f,.90f});
+            fillRect(_services, {x,y}, {2*scale,24*scale}, {.14f,.8f,.68f,1.f});
+            font.render(label, {x+width*.5f,y+12*scale,0.f}, {1.f,.86f,.55f,1.f}, TextGravity::CenterCenter, size);
+        }
+        // Cosmetic only: this never equips a campaign item or changes stats.
+        static thread_local std::set<std::string> earned;
+        static thread_local std::chrono::steady_clock::time_point check;
+        auto now=std::chrono::steady_clock::now();
+        if(now>=check){earned=badges::read();check=now+std::chrono::seconds(2);}
+        bool winter=earned.count("midnight")!=0;
+        glm::vec4 trim=earned.count("echo")?glm::vec4(.70f,.47f,1.f,.94f):glm::vec4(.98f,.77f,.31f,.95f);
+        if(winter && _controls.LBL_CHAR1 && _gui) {
+            const auto &p=_controls.LBL_CHAR1->extent();
+            auto offset=_gui->controlOffset();
+            float x=float(offset.x+p.left),y=float(offset.y+p.top),w=float(p.width),h=float(p.height);
+            float u=w/44.f;
+            for(float i:{0.f,1.f}){
+                fillRect(_services,{x,y+i*(h-u)},{w,u},trim);
+                fillRect(_services,{x+i*(w-u),y},{u,h},trim);
+            }
+            // Embroidered winter cap on the portrait.
+            glm::vec4 snow(.96f,.99f,1.f,1.f);
+            for(int j=0;j<7;++j)fillRect(_services,{x+u*(j*.65f-1),y-(j+1)*u},{u*(12-j*1.35f),u*1.1f},{.78f,.11f,.15f,1.f});
+            fillRect(_services,{x-2*u,y-u},{14*u,2*u},snow);
+            fillRect(_services,{x+3*u,y-9*u},{3*u,3*u},snow);
+        }
         if (!graphicsCamera || !_game.coopNameTags()) {
             return;
         }
@@ -189,6 +222,12 @@ void HUD::renderCoopNameTags() {
                 fillRect(_services, {x - 3.0f * scale, micY + 14.0f * scale}, {6.0f * scale, scale}, micColor);
             }
             float width = font.measure(presence.name, scale);
+            if(winter && presence.own){
+                float sx=x-width*.5f-pad-7*scale;
+                fillRect(_services,{sx-scale,y-5*scale},{2*scale,10*scale},trim);
+                fillRect(_services,{sx-4*scale,y-scale},{8*scale,2*scale},trim);
+                fillRect(_services,{sx-2*scale,y-2*scale},{4*scale,4*scale},trim);
+            }
             fillRect(_services, {x - width * 0.5f - pad, y - lineHeight * 0.5f}, {width + 2.0f * pad, lineHeight}, glm::vec4(0.025f, 0.075f, 0.08f, 0.88f));
             fillRect(_services, {x - width * 0.5f - pad, y + lineHeight * 0.5f - scale}, {width + 2.0f * pad, scale}, glm::vec4(tint(presence.colour), 0.85f));
             font.render(presence.name, glm::vec3(x, y, 0.0f), glm::vec4(tint(presence.colour), 1.0f), TextGravity::CenterCenter, scale);
@@ -207,13 +246,17 @@ void HUD::renderCoopNameTags() {
 }
 
 void HUD::renderCoopPortraits(const std::vector<PortraitSource> &sources, float scale) {
-    if (sources.empty()) {
+    auto *session = _game.coop();
+    const bool client = session && session->isClient();
+    const bool reconnecting = client && session->joinProgress() == CoopSession::JoinProgress::Reconnecting;
+    const bool waiting = client && !_game.isPaused() && session->waitingForHostData();
+    if (sources.empty() && !reconnecting && !waiting) {
         _rosterPinned = false;
         cancelRosterPress();
         return;
     }
     const auto key = rosterKey();
-    if (key == input::KeyCode::Unknown) return;
+    if (key == input::KeyCode::Unknown && !reconnecting && !waiting) return;
     scale = std::max(scale, 0.75f); // keep player names legible at small window sizes
     const auto &options = _game.options().graphics;
     auto &font = *_guestListFont;
@@ -227,7 +270,11 @@ void HUD::renderCoopPortraits(const std::vector<PortraitSource> &sources, float 
     // Reserve the bottom action bar even at seven guests and large UI scales.
     const float available = options.height * 0.86f - top;
     if (available <= 0.0f) return;
-    scale = std::min(scale, available / (66.0f * sources.size() + font.height() + 18.0f));
+    const bool show = key != input::KeyCode::Unknown && (_rosterPinned || _rosterHeld == key);
+    const int ping = client && show && !waiting && !reconnecting ? session->hostPingMs() : -1;
+    const bool networkLine = ping >= 0 || waiting || reconnecting;
+    const float header = font.height() + 18.0f;
+    scale = std::min(scale, available / (66.0f * sources.size() + (networkLine ? 2 : 1) * header));
     const float size = 48.0f * scale;
     const float cardWidth = 192.0f * scale;
     const float pad = 6.0f * scale;
@@ -235,8 +282,22 @@ void HUD::renderCoopPortraits(const std::vector<PortraitSource> &sources, float 
     float x = std::max(pad, right - cardWidth + pad);
     const auto *language = std::getenv("FORCEBOND_GAME_LANGUAGE");
     const bool ru = language && std::string_view(language) == "ru";
+    if (networkLine) {
+        const std::string text = reconnecting ? (ru ? "Переподключение..." : "Reconnecting...") :
+            waiting ? (ru ? "Ждём данные хоста" : "Waiting for host") :
+            (ru ? "Пинг: " : "Ping: ") + std::to_string(ping) + (ru ? " мс" : " ms");
+        const auto color = reconnecting ? glm::vec4(1.f,.49f,.42f,1.f) :
+            waiting || ping >= 180 ? glm::vec4(1.f,.8f,.42f,1.f) : glm::vec4(.55f,.94f,.84f,1.f);
+        const float factor = std::min(scale, (cardWidth - 2*pad) / std::max(1.f,float(font.measure(text,1.f))));
+        const float height = font.height()*factor + 2*pad;
+        _services.graphics.context.withBlendMode(BlendMode::Normal, [&]() {
+            fillRect(_services, {x-pad, top}, {font.measure(text,factor)+2*pad,height}, glm::vec4(.02f,.07f,.08f,.92f));
+            font.render(text, {x,top+pad,0.f},color,TextGravity::RightBottom,factor);
+        });
+        top += height + gap;
+    }
+    if (key == input::KeyCode::Unknown || sources.empty()) return;
     const auto button = keyName(key);
-    const bool show = _rosterPinned || _rosterHeld == key;
     const auto hint = _rosterPinned ? button + (ru ? u8" — скрыть" : " — hide")
         : show ? (ru ? u8"Дважды " : "Double-tap ") + button + (ru ? u8" — закрепить" : " to pin")
                : (ru ? u8"Зажмите " : "Hold ") + button + (ru ? u8" — ОЗ группы" : " for party HP");
@@ -254,6 +315,18 @@ void HUD::renderCoopPortraits(const std::vector<PortraitSource> &sources, float 
         const auto &creature = presence.creature;
         _coopPortraits.push_back({creature, glm::vec4(x - pad, y - pad, cardWidth, size + 2.0f * pad)});
         auto status = memberStatus(_services.resource.twoDas, *creature);
+        std::string activity;
+        if (!status.down && _game.coop()) {
+            switch (_game.coop()->activityFor(creature->id())) {
+            case net::Activity::Equipment: activity = ru ? u8"Экипировка" : "Equipment"; break;
+            case net::Activity::Inventory: activity = ru ? u8"Инвентарь" : "Inventory"; break;
+            case net::Activity::LevelUp: activity = ru ? u8"Повышение уровня" : "Level up"; break;
+            case net::Activity::Trading: activity = ru ? u8"Торговля" : "Trading"; break;
+            case net::Activity::Workbench: activity = ru ? u8"Верстак" : "Workbench"; break;
+            case net::Activity::Terminal: activity = ru ? u8"Терминал" : "Terminal"; break;
+            default: break;
+            }
+        }
         float share = creature->maxHitPoints() > 0 ? std::clamp(static_cast<float>(creature->currentHitPoints()) / creature->maxHitPoints(), 0.0f, 1.0f) : 0.0f;
         bool selected = _game.module() && _game.module()->area() && _game.module()->area()->selectedObject() == creature;
         glm::vec3 colour = tint(presence.colour);
@@ -294,6 +367,18 @@ void HUD::renderCoopPortraits(const std::vector<PortraitSource> &sources, float 
             if (creature->isInCombat()) {
                 fillRect(_services, {x, y + size - chip}, {chip, chip}, glm::vec4(1.0f, 0.5f, 0.1f, 1.0f));
             }
+            if (!activity.empty()) {
+                const float left = x - pad + cardWidth;
+                const float room = std::max(1.0f, options.width - left - 3 * pad);
+                const float labelScale = std::min(scale, room / std::max(1.0f, float(font.measure(activity, 1.0f))));
+                const float w = font.measure(activity, labelScale) + 2 * pad;
+                const float h = font.height() * labelScale + 2 * pad;
+                const float top = y + (size - h) * 0.5f;
+                fillRect(_services, {left, top}, {w, h}, glm::vec4(0.025f, 0.075f, 0.08f, 0.94f));
+                fillRect(_services, {left, top}, {2 * scale, h}, glm::vec4(1.0f, 0.82f, 0.42f, 1.0f));
+                font.render(activity, {left + pad, top + pad, 0.0f}, glm::vec4(1.0f, 0.86f, 0.56f, 1.0f),
+                            TextGravity::RightBottom, labelScale);
+            }
             // Compact name, health text and bar to the right of the portrait.
             float textX = x + size + 10.0f * scale;
             float textWidth = cardWidth - size - 3.0f * pad - 10.0f * scale;
@@ -303,6 +388,12 @@ void HUD::renderCoopPortraits(const std::vector<PortraitSource> &sources, float 
             fillRect(_services, {textX, barTop}, {textWidth, barHeight}, glm::vec4(0.0f, 0.0f, 0.0f, 0.7f));
             fillRect(_services, {textX, barTop}, {textWidth * share, barHeight}, bar);
             std::string label = presence.name;
+            // Keep the identifying part of "Character (Player)" in compact rows.
+            if (font.measure(label, scale) > textWidth) {
+                const auto prefix = creature->name() + " (";
+                if (label.size() > prefix.size() + 1 && label.rfind(prefix, 0) == 0 && label.back() == ')')
+                    label = label.substr(prefix.size(), label.size() - prefix.size() - 1);
+            }
             if (font.measure(label, scale) > textWidth) {
                 while (!label.empty() && font.measure(label + "...", scale) > textWidth) {
                     size_t last = label.size() - 1;

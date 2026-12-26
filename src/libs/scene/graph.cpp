@@ -819,6 +819,22 @@ Texture &SceneGraph::render(const glm::ivec2 &dim) {
                                        ? glm::vec4(glm::vec3(glm::dot(fogColor(), kForceSightFogLuminance) * 0.65f), 1.0f)
                                        : glm::vec4(fogColor(), 1.0f);
             }
+            // The spare ambient alpha identifies this draw's outdoor lighting profile.
+            // Re-evaluate on transitions, including scenes without grass.
+            for (const auto &root : _modelRoots) {
+                if (root->usage() != ModelUsage::Room) continue;
+                const auto &room = root->model().name();
+                const bool green = room.compare(0,6,"231tel")==0 || room.compare(0,6,"233tel")==0;
+                const bool ice = room.compare(0,6,"261tel")==0;
+                if (!green && !ice) continue;
+                if (!isForceSightEnabled()) {
+                    globals.worldAmbientColor = green ? glm::vec4(.19f,.205f,.215f,2.f) : glm::vec4(.28f,.355f,.47f,3.f);
+                    globals.fogNear = green ? 12.f : 17.f;
+                    globals.fogFar = green ? 235.f : 210.f;
+                    globals.fogColor = green ? glm::vec4(.36f,.51f,.54f,1.f) : glm::vec4(.52f,.61f,.72f,1.f);
+                }
+                break;
+            }
         });
         auto halfDim = dim / 2;
         auto screenProjection = glm::mat4(1.0f);
@@ -1304,6 +1320,97 @@ bool SceneGraph::testWalk(const glm::vec3 &origin, const glm::vec3 &dest, const 
         minDistance = raycast.distance;
     }
 
+    // Sweep the mover's centre against the added trunks plus body clearance.
+    // Use room coordinates, including when crossing the 231/233 boundary.
+    struct Grove { const char *room; glm::vec3 foot; float radius; };
+    static const Grove grove[] = {
+{"231tela",{0.5812f,24.7379f,111.2325f},.43f},
+{"231tela",{-2.0048f,26.9423f,111.3105f},.55f},
+{"231tela",{2.0546f,29.5442f,111.3871f},.50f},
+{"231tela",{15.7113f,29.8824f,111.3868f},.57f},
+{"231tela",{13.3196f,32.8900f,111.3860f},.43f},
+{"231tela",{16.4593f,35.1165f,111.3890f},.55f},
+{"231tela",{34.5700f,25.2840f,111.4193f},.50f},
+{"231tela",{32.4844f,20.9505f,111.4860f},.57f},
+{"231tela",{51.8742f,15.8223f,111.4137f},.43f},
+{"231tela",{49.7747f,13.0840f,111.4357f},.55f},
+{"231tela",{-17.8014f,-13.8753f,112.2392f},.50f},
+{"231tela",{-13.5104f,-31.0134f,110.7697f},.57f},
+{"231tela",{-14.6043f,-27.5629f,110.8567f},.43f},
+{"231tela",{-17.6418f,-29.6143f,111.0176f},.55f},
+{"231tela",{4.1160f,-41.1935f,110.8610f},.50f},
+{"231tela",{9.2869f,-40.9895f,110.7315f},.57f},
+{"231tela",{5.5561f,-37.8504f,111.1021f},.43f},
+{"231tela",{4.9600f,-59.8897f,110.7609f},.55f},
+{"231tela",{5.4587f,-55.1871f,110.4253f},.50f},
+{"231tela",{1.4914f,-57.7277f,110.7554f},.57f},
+{"231tela",{19.6027f,-10.2017f,112.1125f},.43f},
+{"231tela",{16.9493f,-14.0747f,111.6997f},.55f},
+{"231telb",{-11.6610f,-9.1888f,110.7510f},.43f},
+{"231telb",{-13.0160f,-13.3645f,110.9678f},.55f},
+{"231telb",{-15.3671f,-8.9454f,110.7112f},.50f},
+{"231telb",{3.0615f,17.4670f,109.1405f},.57f},
+{"231telb",{5.2752f,13.3116f,109.8144f},.43f},
+{"231telc",{-11.7139f,-9.8575f,98.0423f},.43f},
+{"231telc",{-7.9398f,-10.7575f,98.1208f},.55f},
+{"231telc",{-22.5066f,-28.5188f,103.4954f},.50f},
+{"231teld",{-23.4690f,59.9722f,94.1868f},.43f},
+{"231teld",{-25.2530f,62.8756f,94.2163f},.55f},
+{"231teld",{-27.4529f,59.3160f,94.2522f},.50f},
+{"231teld",{-1.7875f,114.5147f,93.0701f},.57f},
+{"231teld",{1.9191f,112.1687f,92.9045f},.43f},
+{"231teld",{44.7701f,87.3484f,93.6064f},.55f},
+{"231teld",{40.3482f,88.5475f,93.7300f},.50f},
+{"231tele",{-2.4574f,1.2512f,102.4616f},.43f},
+{"233tele",{-2.4574f,1.2512f,102.4616f},.43f},
+{"231tele",{0.9711f,2.5311f,102.7261f},.55f},
+{"233tele",{0.9711f,2.5311f,102.7261f},.55f},
+{"231tele",{-8.4822f,-1.6776f,102.3241f},.50f},
+{"233tele",{-8.4822f,-1.6776f,102.3241f},.50f},
+{"231tele",{15.5824f,-6.6915f,102.5111f},.57f},
+{"233tele",{15.5824f,-6.6915f,102.5111f},.57f},
+{"231tele",{12.0810f,-9.5219f,102.3957f},.43f},
+{"233tele",{12.0810f,-9.5219f,102.3957f},.43f},
+{"231tele",{16.6426f,7.0519f,103.4565f},.55f},
+{"233tele",{16.6426f,7.0519f,103.4565f},.55f},
+{"231tele",{15.8474f,11.3726f,103.7441f},.50f},
+{"233tele",{15.8474f,11.3726f,103.7441f},.50f},
+{"231tele",{19.8987f,6.5337f,103.3907f},.57f},
+{"233tele",{19.8987f,6.5337f,103.3907f},.57f},
+{"233telg",{14.7022f,2.0429f,109.7867f},.43f},
+{"233telg",{17.9148f,1.2450f,110.0805f},.55f},
+{"233telg",{-35.0930f,22.5496f,110.3667f},.50f},
+{"233telg",{-29.4649f,21.5893f,109.4014f},.57f},
+{"233telg",{-30.2640f,24.9506f,109.4325f},.43f},
+    };
+    for (const auto &room : _modelRoots) {
+        if (room->usage() != ModelUsage::Room) continue;
+        const auto &name = room->model().name();
+        if (name.compare(0,6,"231tel") && name.compare(0,6,"233tel")) continue;
+        if (!(maxDistance > .000001f)) continue;
+        const glm::vec2 heading(dir);
+        const float a = glm::dot(heading,heading);
+        if (a < .000001f) continue;
+        for (auto &tree : grove) {
+            if (name != tree.room) continue;
+            const glm::vec3 foot(room->absoluteTransform()*glm::vec4(tree.foot,1.f));
+            const glm::vec2 offset(origin-foot);
+            const float b = glm::dot(offset,heading);
+            if (b >= 0.f) continue; // Also permits walking out from an old save.
+            const float c = glm::dot(offset,offset)-tree.radius*tree.radius;
+            const float disc = b*b-a*c;
+            if (disc <= 0.f) continue;
+            const float distance = std::max(0.f,(-b-std::sqrt(disc))/a);
+            if (distance > maxDistance || distance >= minDistance) continue;
+            const auto contact = origin+distance*dir;
+            if (contact.z < foot.z-.7f || contact.z > foot.z+3.f) continue;
+            outCollision.user = room->user();
+            outCollision.intersection = contact;
+            outCollision.normal = glm::normalize(glm::vec3(offset+distance*heading,0.f));
+            outCollision.material = 0;
+            minDistance = distance;
+        }
+    }
     return minDistance != std::numeric_limits<float>::max();
 }
 
